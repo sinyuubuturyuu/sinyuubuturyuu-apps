@@ -1,135 +1,36 @@
-const MOBILE_APP_PATH = "/sinyuubuturyuu/index.html";
+const PUBLISHED_INSTALL_URL = "https://sinyuubuturyuu.github.io/sinyuubuturyuu-apps/sinyuubuturyuu/index.html";
 const QR_SIZE = 320;
+const QR_FILE_NAME = "sinyuubuturyuu-install-qr.png";
 
 const elements = {
-  hostSelect: document.getElementById("hostSelect"),
-  manualHostInput: document.getElementById("manualHostInput"),
-  applyManualHostButton: document.getElementById("applyManualHostButton"),
-  copyUrlButton: document.getElementById("copyUrlButton"),
-  openMobileUrlButton: document.getElementById("openMobileUrlButton"),
   downloadQrButton: document.getElementById("downloadQrButton"),
-  installUrlText: document.getElementById("installUrlText"),
   qrImage: document.getElementById("qrImage"),
   statusText: document.getElementById("statusText")
 };
 
-const state = {
-  port: Number(window.location.port || 8080),
-  hostCandidates: [],
-  selectedHost: ""
-};
-
 void initialize();
 
-async function initialize() {
+function initialize() {
   bindEvents();
-
-  try {
-    const response = await fetch("/__dev/meta", { cache: "no-store" });
-    if (!response.ok) {
-      throw new Error("failed_to_load_meta");
-    }
-    const meta = await response.json();
-    state.port = Number(meta.port || state.port);
-    state.hostCandidates = collectHostCandidates(meta.localAddresses || []);
-  } catch (error) {
-    console.warn("Failed to load launcher metadata:", error);
-    state.hostCandidates = collectHostCandidates([]);
-    setStatus("ローカルIPの自動取得に失敗しました。必要なら手入力してください。");
-  }
-
-  renderHostOptions();
   updateInstallArtifacts();
 }
 
 function bindEvents() {
-  elements.hostSelect.addEventListener("change", () => {
-    state.selectedHost = String(elements.hostSelect.value || "").trim();
-    elements.manualHostInput.value = state.selectedHost;
-    updateInstallArtifacts();
-  });
-
-  elements.applyManualHostButton.addEventListener("click", () => {
-    const manualHost = String(elements.manualHostInput.value || "").trim();
-    if (!manualHost) {
-      setStatus("IPまたはホスト名を入力してください。");
-      return;
-    }
-
-    if (!state.hostCandidates.includes(manualHost)) {
-      state.hostCandidates.unshift(manualHost);
-    }
-
-    state.selectedHost = manualHost;
-    renderHostOptions();
-    updateInstallArtifacts();
-    setStatus("接続先ホストを更新しました。");
-  });
-
-  elements.copyUrlButton.addEventListener("click", async () => {
-    const installUrl = buildInstallUrl();
+  elements.downloadQrButton.addEventListener("click", async () => {
+    elements.downloadQrButton.disabled = true;
     try {
-      await navigator.clipboard.writeText(installUrl);
-      setStatus("インストールURLをコピーしました。");
+      await saveQrImage();
     } catch (error) {
-      console.warn("Failed to copy install URL:", error);
-      setStatus("URLのコピーに失敗しました。表示中のURLを手動でコピーしてください。");
+      console.warn("Failed to save QR image:", error);
+      setStatus("QR画像の保存に失敗しました。");
+    } finally {
+      elements.downloadQrButton.disabled = false;
     }
   });
-
-  elements.downloadQrButton.addEventListener("click", () => {
-    const qrUrl = buildQrImageUrl(buildInstallUrl());
-    const link = document.createElement("a");
-    link.href = qrUrl;
-    link.download = "sinyuubuturyuu-install-qr.png";
-    link.rel = "noreferrer";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setStatus("QR画像のダウンロードを開始しました。");
-  });
-}
-
-function collectHostCandidates(addresses) {
-  const hosts = [];
-  const currentHost = String(window.location.hostname || "").trim();
-
-  if (currentHost && currentHost !== "127.0.0.1" && currentHost !== "localhost") {
-    hosts.push(currentHost);
-  }
-
-  addresses.forEach((address) => {
-    if (address && !hosts.includes(address)) {
-      hosts.push(address);
-    }
-  });
-
-  if (!hosts.length) {
-    hosts.push("localhost");
-  }
-
-  return hosts;
-}
-
-function renderHostOptions() {
-  const hostCandidates = [...new Set(state.hostCandidates.filter(Boolean))];
-  state.hostCandidates = hostCandidates;
-  state.selectedHost = hostCandidates.includes(state.selectedHost)
-    ? state.selectedHost
-    : (hostCandidates[0] || "localhost");
-
-  elements.hostSelect.innerHTML = "";
-  hostCandidates.forEach((host) => {
-    const option = new Option(host, host);
-    elements.hostSelect.appendChild(option);
-  });
-  elements.hostSelect.value = state.selectedHost;
-  elements.manualHostInput.value = state.selectedHost;
 }
 
 function buildInstallUrl() {
-  const host = String(state.selectedHost || "localhost").trim();
-  return `http://${host}:${state.port}${MOBILE_APP_PATH}`;
+  return PUBLISHED_INSTALL_URL;
 }
 
 function buildQrImageUrl(text) {
@@ -141,10 +42,46 @@ function updateInstallArtifacts() {
   const installUrl = buildInstallUrl();
   const qrUrl = buildQrImageUrl(installUrl);
 
-  elements.installUrlText.textContent = installUrl;
-  elements.openMobileUrlButton.href = installUrl;
   elements.qrImage.src = qrUrl;
   elements.qrImage.alt = `sinyuubuturyuu install QR for ${installUrl}`;
+}
+
+async function saveQrImage() {
+  const qrUrl = buildQrImageUrl(buildInstallUrl());
+  const response = await fetch(qrUrl, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error("qr_download_failed");
+  }
+
+  const qrBlob = await response.blob();
+
+  if (window.showDirectoryPicker) {
+    try {
+      const directoryHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+      const fileHandle = await directoryHandle.getFileHandle(QR_FILE_NAME, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(qrBlob);
+      await writable.close();
+      setStatus(`選択したフォルダに保存しました: ${QR_FILE_NAME}`);
+      return;
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        setStatus("フォルダ選択をキャンセルしました。");
+        return;
+      }
+      console.warn("Directory picker save failed, falling back to normal download:", error);
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(qrBlob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = QR_FILE_NAME;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  setStatus("このブラウザは保存先フォルダ指定に未対応のため、通常ダウンロードに切り替えました。");
 }
 
 function setStatus(message) {

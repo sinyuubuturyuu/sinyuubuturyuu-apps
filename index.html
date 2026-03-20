@@ -4,32 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>シンユウ物流 テストランチャー</title>
-  <meta name="description" content="sinyuubuturyuu と sinyuubuturyuu-pc をテスト起動するためのランチャーです。">
+  <meta name="description" content="sinyuubuturyuu と sinyuubuturyuu-pc のテスト用ランチャーです。">
   <link rel="stylesheet" href="./dev-launcher.css">
 </head>
 <body>
   <main class="page">
     <section class="hero card">
-      <p class="eyebrow">VS Code Test Launcher</p>
-      <h1>シンユウ物流アプリ テスト起動</h1>
-      <p class="lead">
-        2つのアプリをここから起動できます。スマホ用のインストールURLもQRコードで表示し、そのまま画像保存できます。
-      </p>
-      <div class="launch-grid" aria-label="アプリ起動">
+      <h1>シンユウ物流アプリ テスト</h1>
+      <div class="launch-grid" aria-label="アプリ">
         <article class="app-card">
           <p class="app-kind">Mobile</p>
           <h2>sinyuubuturyuu</h2>
-          <p class="app-copy">スマホ向けのPWAランチャーを開きます。</p>
           <div class="button-row">
-            <a class="button primary" href="/sinyuubuturyuu/index.html" target="_blank" rel="noreferrer">起動する</a>
+            <a class="button primary" href="/sinyuubuturyuu/index.html" target="_blank" rel="noreferrer">開く</a>
           </div>
         </article>
         <article class="app-card">
           <p class="app-kind">PC</p>
           <h2>sinyuubuturyuu-pc</h2>
-          <p class="app-copy">PC向けのランチャーを開きます。</p>
           <div class="button-row">
-            <a class="button primary" href="/sinyuubuturyuu-pc/index.html" target="_blank" rel="noreferrer">起動する</a>
+            <a class="button primary" href="/sinyuubuturyuu-pc/index.html" target="_blank" rel="noreferrer">開く</a>
           </div>
         </article>
       </div>
@@ -39,32 +33,10 @@
       <div class="section-head">
         <p class="eyebrow">Mobile Install</p>
         <h2 id="qrHeading">sinyuubuturyuu インストール用QRコード</h2>
-        <p class="lead">
-          スマホを同じWi-Fiに接続し、下のURLをQRで開いてください。ホーム画面追加でPWAとして入れられます。
-        </p>
-      </div>
-
-      <div class="controls-grid">
-        <label class="field">
-          <span>接続先IP</span>
-          <select id="hostSelect"></select>
-        </label>
-        <label class="field">
-          <span>手入力IP / ホスト名</span>
-          <input id="manualHostInput" type="text" placeholder="例: 192.168.1.20">
-        </label>
       </div>
 
       <div class="button-row compact">
-        <button id="applyManualHostButton" class="button secondary" type="button">このホストを使う</button>
-        <button id="copyUrlButton" class="button secondary" type="button">URLをコピー</button>
-        <a id="openMobileUrlButton" class="button primary" href="/sinyuubuturyuu/index.html" target="_blank" rel="noreferrer">URLを開く</a>
-        <button id="downloadQrButton" class="button primary" type="button">QR画像をダウンロード</button>
-      </div>
-
-      <div class="url-panel">
-        <p class="url-label">インストールURL</p>
-        <code id="installUrlText" class="install-url"></code>
+        <button id="downloadQrButton" class="button primary" type="button">保存先フォルダを選んでQR画像を保存</button>
       </div>
 
       <div class="qr-preview">
