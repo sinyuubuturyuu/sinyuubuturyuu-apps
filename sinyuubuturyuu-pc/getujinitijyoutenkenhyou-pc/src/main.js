@@ -201,8 +201,40 @@ function normalizeWhitespace(value) {
   return normalizeOptionValue(value).replace(/\s+/g, " ");
 }
 
+function normalizeVehicleValue(value) {
+  if (sharedSettings && typeof sharedSettings.normalizeVehicleNumber === "function") {
+    return sharedSettings.normalizeVehicleNumber(value);
+  }
+  return normalizeOptionValue(value).normalize("NFKC").replace(/\s+/g, "");
+}
+
 function stripDriverReading(value) {
   return normalizeWhitespace(value).replace(/\s*[（(].*?[）)]\s*/g, "").trim();
+}
+
+function parseDriverEntry(value) {
+  const raw = normalizeWhitespace(value);
+  if (!raw) {
+    return { name: "", reading: "" };
+  }
+
+  const match = raw.match(/^(.*?)\s*[（(]([^）)]+)[）)]\s*$/);
+  if (!match) {
+    return { name: raw, reading: "" };
+  }
+
+  return {
+    name: normalizeWhitespace(match[1]),
+    reading: normalizeWhitespace(match[2])
+  };
+}
+
+function toHiragana(value) {
+  return normalizeWhitespace(value)
+    .normalize("NFKC")
+    .replace(/[\u30A1-\u30F6]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0x60))
+    .replace(/\s+/g, "")
+    .trim();
 }
 
 function normalizeDriverLookupKey(value) {
@@ -250,14 +282,21 @@ function sortOptions(values) {
 }
 
 function getDriverSortKey(value) {
-  return stripDriverReading(value);
+  const displayName = stripDriverReading(value);
+  const rawValue = state.driverStorageMap[displayName] || value;
+  const parsed = parseDriverEntry(rawValue);
+  return toHiragana(parsed.reading || parsed.name || displayName);
 }
 
 function sortDriverOptions(values) {
   return [...values].sort((left, right) => {
     const leftKey = getDriverSortKey(left);
     const rightKey = getDriverSortKey(right);
-    return leftKey.localeCompare(rightKey, "ja");
+    const keyCompare = leftKey.localeCompare(rightKey, "ja");
+    if (keyCompare !== 0) {
+      return keyCompare;
+    }
+    return stripDriverReading(left).localeCompare(stripDriverReading(right), "ja");
   });
 }
 
@@ -279,7 +318,7 @@ function getLocalSharedOptions() {
   const sharedState = sharedSettings.ensureState();
   return {
     vehicles: Array.isArray(sharedState.vehicles)
-      ? sharedState.vehicles.map((value) => normalizeOptionValue(value)).filter(Boolean)
+      ? sharedState.vehicles.map((value) => normalizeVehicleValue(value)).filter(Boolean)
       : [],
     rawDrivers: Array.isArray(sharedState.drivers)
       ? sharedState.drivers.map((value) => normalizeOptionValue(value)).filter(Boolean)
@@ -319,7 +358,7 @@ async function ensureReferenceAuth() {
 
 function setSelectOptions(selectEl, options, placeholder, selectedValue = "") {
   const normalizeSelectValue = (value) => (
-    selectEl === driverEl ? stripDriverReading(value) : normalizeOptionValue(value)
+    selectEl === driverEl ? stripDriverReading(value) : normalizeVehicleValue(value)
   );
   const normalizedSelectedValue = normalizeSelectValue(selectedValue);
   const uniqueOptions = [...new Set(options.map((option) => normalizeSelectValue(option)).filter(Boolean))];
@@ -348,7 +387,7 @@ function setSelectOptions(selectEl, options, placeholder, selectedValue = "") {
 function ensureSelectValue(selectEl, value) {
   const normalizedValue = selectEl === driverEl
     ? stripDriverReading(value)
-    : normalizeOptionValue(value);
+    : normalizeVehicleValue(value);
   if (!normalizedValue) {
     selectEl.value = "";
     return;
@@ -438,7 +477,7 @@ function parseCsv(text) {
 }
 
 async function loadReferenceOptions() {
-  const selectedVehicle = normalizeOptionValue(vehicleEl.value);
+  const selectedVehicle = normalizeVehicleValue(vehicleEl.value);
   const selectedDriver = normalizeOptionValue(driverEl.value);
   const localOptions = getLocalSharedOptions();
   const localDrivers = localOptions.rawDrivers.map((value) => {
@@ -461,7 +500,7 @@ async function loadReferenceOptions() {
     const driverDocExists = driverSnapshot.exists();
     const vehicles = mergeUniqueOptions(
       localOptions.vehicles,
-      vehicleDocExists ? getStringArray(vehicleSnapshot.data()) : []
+      vehicleDocExists ? getStringArray(vehicleSnapshot.data()).map((value) => normalizeVehicleValue(value)) : []
     );
     const rawDrivers = mergeUniqueOptions(
       localOptions.rawDrivers,
@@ -1097,7 +1136,7 @@ function setStatus(message, isError = false) {
 }
 
 function buildRecordKey(month, vehicle, driver) {
-  return `${month}__${vehicle}__${driver}`;
+  return `${month}__${normalizeVehicleValue(vehicle)}__${driver}`;
 }
 
 function resetRecordState() {
@@ -2059,6 +2098,31 @@ function getSaveLocationMessage(month, vehicle, driver) {
   return `保存先: Firestore / ${FIRESTORE_COLLECTION}\n一致キー: ${buildRecordKey(month, vehicle, driver)}`;
 }
 
+function matchesVehicleRecord(record, vehicle) {
+  const targetKey = normalizeVehicleValue(vehicle);
+  if (!targetKey) {
+    return false;
+  }
+
+  const candidateKeys = new Set(
+    [
+      record?.vehicle,
+      record?.vehicleRaw,
+      record?.vehicleDisplay,
+      ...(Array.isArray(record?.vehicleAliases) ? record.vehicleAliases : [])
+    ]
+      .map((value) => normalizeVehicleValue(value))
+      .filter(Boolean)
+  );
+
+  const normalizedVehicle = String(record?.vehicleNormalized || "").trim();
+  if (normalizedVehicle) {
+    candidateKeys.add(normalizedVehicle);
+  }
+
+  return candidateKeys.has(targetKey);
+}
+
 function toFirestoreChecksByDay(checks) {
   const checksByDay = {};
   Object.entries(checks).forEach(([cellKey, value]) => {
@@ -2093,10 +2157,11 @@ function fromFirestoreChecksByDay(checksByDay = {}) {
 
 async function findRecord(month, vehicle, driver) {
   const recordsRef = collection(db, FIRESTORE_COLLECTION);
+  const normalizedVehicle = normalizeVehicleValue(vehicle);
   const recordQuery = query(
     recordsRef,
     where("month", "==", month),
-    where("vehicle", "==", vehicle),
+    where("vehicleNormalized", "==", normalizedVehicle),
     where("driver", "==", driver),
     limit(1)
   );
@@ -2105,7 +2170,7 @@ async function findRecord(month, vehicle, driver) {
     const fallbackQuery = query(
       recordsRef,
       where("month", "==", month),
-      where("vehicle", "==", vehicle),
+      where("vehicle", "==", normalizedVehicle),
       limit(50)
     );
     const fallbackSnapshot = await getDocs(fallbackQuery);
@@ -2122,7 +2187,8 @@ async function findRecord(month, vehicle, driver) {
         recordData.driverDisplay,
         ...(Array.isArray(recordData.driverAliases) ? recordData.driverAliases : [])
       ];
-      return candidateValues.some((candidate) => normalizeDriverLookupKey(candidate || "") === targetDriverKey);
+      return matchesVehicleRecord(recordData, normalizedVehicle)
+        && candidateValues.some((candidate) => normalizeDriverLookupKey(candidate || "") === targetDriverKey);
     });
 
     if (!matchedDoc) {
@@ -2143,7 +2209,7 @@ async function findRecord(month, vehicle, driver) {
 
 async function loadRecord() {
   const month = monthEl.value;
-  const vehicle = vehicleEl.value.trim();
+  const vehicle = normalizeVehicleValue(vehicleEl.value);
   const driver = getDriverIdentity().storageValue;
   if (!vehicle || !driver) {
     setStatus("読込前に車番・運転者を入力してください", true);
@@ -2180,7 +2246,7 @@ async function loadRecord() {
 
 async function saveRecord() {
   const month = monthEl.value;
-  const vehicle = vehicleEl.value.trim();
+  const vehicle = normalizeVehicleValue(vehicleEl.value);
   const driverIdentity = getDriverIdentity();
   const driver = driverIdentity.storageValue;
   if (!vehicle || !driver) {
@@ -2200,11 +2266,13 @@ async function saveRecord() {
   syncMaintenanceRecordsByDay();
   const holidayPayload = buildHolidayPayload(state.holidayDays, state.checks);
   const rawDocId = buildRecordKey(month, vehicle, driverIdentity.storageValue);
-  const displayDocId = buildRecordKey(month, vehicle, driverIdentity.displayValue);
-  const docIds = [...new Set([existingRecord?.id, state.loadedDocId, rawDocId, displayDocId].filter(Boolean))];
   const basePayload = {
     month,
     vehicle,
+    vehicleRaw: vehicle,
+    vehicleDisplay: vehicle,
+    vehicleAliases: [vehicle].filter(Boolean),
+    vehicleNormalized: normalizeVehicleValue(vehicle),
     driver,
     driverRaw: driverIdentity.storageValue,
     driverDisplay: driverIdentity.displayValue,
@@ -2220,14 +2288,9 @@ async function saveRecord() {
     updatedAt: serverTimestamp()
   };
 
-  await Promise.all(docIds.map((docId) => {
-    const payload = {
-      ...basePayload,
-      driver: docId === displayDocId ? driverIdentity.displayValue : driverIdentity.storageValue
-    };
-    return setDoc(doc(db, FIRESTORE_COLLECTION, docId), payload);
-  }));
-  state.loadedDocId = rawDocId;
+  const targetDocId = existingRecord?.id || state.loadedDocId || rawDocId;
+  await setDoc(doc(db, FIRESTORE_COLLECTION, targetDocId), basePayload);
+  state.loadedDocId = targetDocId;
   setStatus("保存完了");
 }
 

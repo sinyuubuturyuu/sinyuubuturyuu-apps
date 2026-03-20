@@ -19,6 +19,12 @@
     return String(value == null ? "" : value).trim();
   }
 
+  function normalizeVehicleNumber(value) {
+    return normalizeText(value)
+      .normalize("NFKC")
+      .replace(/\s+/g, "");
+  }
+
   function safeReadJson(key, fallback) {
     try {
       const raw = window.localStorage.getItem(key);
@@ -89,7 +95,7 @@
 
     const unique = [];
     rows.forEach(function (item) {
-      const value = normalizeText(item);
+      const value = normalizeVehicleNumber(item);
       if (!value || unique.includes(value)) {
         return;
       }
@@ -151,7 +157,7 @@
   }
 
   function addVehicle(value) {
-    const next = ensureState().vehicles.concat(normalizeText(value));
+    const next = ensureState().vehicles.concat(normalizeVehicleNumber(value));
     return saveVehicles(next);
   }
 
@@ -188,6 +194,7 @@
     addVehicle: addVehicle,
     addDriver: addDriver,
     normalizeText: normalizeText,
+    normalizeVehicleNumber: normalizeVehicleNumber,
     normalizeVehicles: normalizeVehicles,
     normalizeDrivers: normalizeDrivers,
     normalizeDriverName: normalizeDriverName,

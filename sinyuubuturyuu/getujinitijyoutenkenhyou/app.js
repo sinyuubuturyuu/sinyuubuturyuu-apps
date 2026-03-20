@@ -517,9 +517,24 @@ function createFirestoreStore(db, firestoreModule) {
     label: "Firebase Firestore",
     async listRecords(vehicle, driver) {
       const ref = collection(db, appSettings.collectionName);
-      const q = query(ref, where("vehicle", "==", vehicle));
-      const snapshot = await getDocs(q);
-      return snapshot.docs
+      const queries = [
+        query(ref, where("vehicleNormalized", "==", normalizeVehicleKey(vehicle))),
+        query(ref, where("vehicle", "==", vehicle))
+      ];
+      const snapshots = await Promise.all(queries.map((currentQuery) => getDocs(currentQuery)));
+      const docs = [];
+      const seenDocIds = new Set();
+
+      snapshots.forEach((snapshot) => {
+        snapshot.docs.forEach((snapshotDoc) => {
+          if (seenDocIds.has(snapshotDoc.id)) return;
+          seenDocIds.add(snapshotDoc.id);
+          docs.push(snapshotDoc);
+        });
+      });
+
+      return docs
+        .filter((snapshotDoc) => matchesVehicleRecord(snapshotDoc.data(), vehicle))
         .filter((snapshotDoc) => matchesDriverRecord(snapshotDoc.data(), driver))
         .map((snapshotDoc) => ({
           ...normalizeRecord(snapshotDoc.data()),
@@ -535,6 +550,10 @@ function createFirestoreStore(db, firestoreModule) {
         ref,
         {
           ...record,
+          vehicleNormalized: normalizeVehicleKey(record.vehicle),
+          driverNormalized: normalizeDriverLookupKey(record.driver),
+          vehicleAliases: [normalizeVehicleKey(record.vehicle)].filter(Boolean),
+          driverAliases: [String(record.driver || "").trim()].filter(Boolean),
           updatedAt: serverTimestamp()
         },
         { merge: true }
@@ -550,7 +569,8 @@ function createLocalStore() {
     async listRecords(vehicle, driver) {
       const store = readLocalStore();
       return Object.values(store.records)
-        .filter((record) => record.vehicle === vehicle && record.driver === driver)
+        .filter((record) => matchesVehicleRecord(record, vehicle))
+        .filter((record) => matchesDriverRecord(record, driver))
         .map((record) => ({
           ...normalizeRecord(record),
           _meta: {
@@ -561,7 +581,13 @@ function createLocalStore() {
     },
     async saveRecord(record) {
       const store = readLocalStore();
-      store.records[buildRecordId(record.month, record.vehicle, record.driver)] = normalizeRecord(record);
+      store.records[buildRecordId(record.month, record.vehicle, record.driver)] = normalizeRecord({
+        ...record,
+        vehicleNormalized: normalizeVehicleKey(record.vehicle),
+        driverNormalized: normalizeDriverLookupKey(record.driver),
+        vehicleAliases: [normalizeVehicleKey(record.vehicle)].filter(Boolean),
+        driverAliases: [String(record.driver || "").trim()].filter(Boolean)
+      });
       localStorage.setItem(STORAGE_NAMESPACE, JSON.stringify(store));
     }
   };
@@ -1344,6 +1370,13 @@ function normalizeDriverWhitespace(value) {
   return String(value ?? "").trim().replace(/\s+/g, " ");
 }
 
+function normalizeVehicleKey(value) {
+  if (sharedSettings && typeof sharedSettings.normalizeVehicleNumber === "function") {
+    return sharedSettings.normalizeVehicleNumber(value);
+  }
+  return String(value ?? "").trim().normalize("NFKC").replace(/\s+/g, "");
+}
+
 function stripDriverReading(value) {
   return normalizeDriverWhitespace(value).replace(/\s*[（(][^）)]*[）)]\s*/g, " ").replace(/\s+/g, " ").trim();
 }
@@ -1353,6 +1386,31 @@ function normalizeDriverLookupKey(value) {
     .normalize("NFKC")
     .replace(/\s+/g, "")
     .trim();
+}
+
+function matchesVehicleRecord(record, vehicle) {
+  const targetKey = normalizeVehicleKey(vehicle);
+  if (!targetKey) {
+    return false;
+  }
+
+  const candidateKeys = new Set(
+    [
+      record?.vehicle,
+      record?.vehicleRaw,
+      record?.vehicleDisplay,
+      ...(Array.isArray(record?.vehicleAliases) ? record.vehicleAliases : [])
+    ]
+      .map((value) => normalizeVehicleKey(value))
+      .filter(Boolean)
+  );
+
+  const normalizedVehicle = String(record?.vehicleNormalized || "").trim();
+  if (normalizedVehicle) {
+    candidateKeys.add(normalizedVehicle);
+  }
+
+  return candidateKeys.has(targetKey);
 }
 
 function matchesDriverRecord(record, driver) {
@@ -1394,62 +1452,11 @@ function shouldReplaceMonthRecord(currentRecord, nextRecord) {
 
 function mergeMonthRecords(currentRecord, nextRecord) {
   const preferred = shouldReplaceMonthRecord(currentRecord, nextRecord) ? nextRecord : currentRecord;
-  const secondary = preferred === currentRecord ? nextRecord : currentRecord;
-  const preferredRecord = normalizeRecord(preferred);
-  const secondaryRecord = normalizeRecord(secondary);
-  const allDays = new Set([
-    ...Object.keys(secondaryRecord.checksByDay || {}),
-    ...Object.keys(preferredRecord.checksByDay || {}),
-    ...Object.keys(secondaryRecord.maintenanceNotesByDay || {}),
-    ...Object.keys(preferredRecord.maintenanceNotesByDay || {})
-  ]);
-  const mergedChecksByDay = {};
-  const mergedMaintenanceNotesByDay = {};
-
-  allDays.forEach((day) => {
-    const mergedDayChecks = mergeDayChecks(
-      preferredRecord.checksByDay?.[day],
-      secondaryRecord.checksByDay?.[day]
-    );
-    if (hasAnyCheckValue(mergedDayChecks)) {
-      mergedChecksByDay[String(day)] = mergedDayChecks;
-    }
-
-    const preferredNote = String(preferredRecord.maintenanceNotesByDay?.[day] || "").trim();
-    const secondaryNote = String(secondaryRecord.maintenanceNotesByDay?.[day] || "").trim();
-    const mergedNote = preferredNote || secondaryNote;
-    if (mergedNote) {
-      mergedMaintenanceNotesByDay[String(day)] = mergedNote;
-    }
-  });
-
-  const mergedRecord = normalizeRecord({
-    ...secondaryRecord,
-    ...preferredRecord,
-    checksByDay: mergedChecksByDay,
-    holidayDays: [
-      ...secondaryRecord.holidayDays,
-      ...preferredRecord.holidayDays
-    ],
-    maintenanceNotesByDay: mergedMaintenanceNotesByDay
-  });
-
+  const normalizedRecord = normalizeRecord(preferred);
   return {
-    ...mergedRecord,
+    ...normalizedRecord,
     _meta: preferred._meta
   };
-}
-
-function mergeDayChecks(preferredValues, secondaryValues) {
-  const preferred = normalizeDayChecks(preferredValues || {});
-  const secondary = normalizeDayChecks(secondaryValues || {});
-  const merged = {};
-
-  for (const item of ALL_ITEMS) {
-    merged[item.id] = preferred[item.id] || secondary[item.id] || "";
-  }
-
-  return merged;
 }
 
 function toEpochMillis(value) {

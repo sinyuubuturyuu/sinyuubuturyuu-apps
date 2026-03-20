@@ -47,6 +47,12 @@
     return String(value ?? "").trim();
   }
 
+  function normalizeVehicleNumber(value) {
+    return normalizeText(value)
+      .normalize("NFKC")
+      .replace(/\s+/g, "");
+  }
+
   function normalizeTruckType(type) {
     if (type === TRUCK_TYPES.TEN10) return TRUCK_TYPES.TEN10;
     if (type === TRUCK_TYPES.FOURTON6) return TRUCK_TYPES.FOURTON6;
@@ -61,7 +67,7 @@
     if (!Array.isArray(rows)) return [];
     const uniq = [];
     rows.forEach((item) => {
-      const value = normalizeText(item);
+      const value = normalizeVehicleNumber(item);
       if (!value || uniq.includes(value)) return;
       uniq.push(value);
     });
@@ -149,7 +155,7 @@
       currentRaw: rawCurrent && typeof rawCurrent === "object" ? rawCurrent : {},
       current: {
         driverName: normalizeDriverName(rawCurrent && rawCurrent.driverName),
-        vehicleNumber: normalizeText(rawCurrent && rawCurrent.vehicleNumber),
+        vehicleNumber: normalizeVehicleNumber(rawCurrent && rawCurrent.vehicleNumber),
         truckType: normalizeTruckType(rawCurrent && rawCurrent.truckType)
       },
       vehicles: normalizeVehicles(safeReadJson(STORAGE.vehicles, [])),
@@ -248,7 +254,7 @@
       nextPatch.driverName = normalizeDriverName(patch.driverName);
     }
     if (Object.prototype.hasOwnProperty.call(patch, "vehicleNumber")) {
-      nextPatch.vehicleNumber = normalizeText(patch.vehicleNumber);
+      nextPatch.vehicleNumber = normalizeVehicleNumber(patch.vehicleNumber);
     }
     if (Object.prototype.hasOwnProperty.call(patch, "truckType")) {
       nextPatch.truckType = normalizeTruckType(patch.truckType);
@@ -276,6 +282,7 @@
     normalizeDriverName,
     normalizeDriverEntry,
     normalizeDriverReading,
+    normalizeVehicleNumber,
     normalizeTruckType,
     normalizeVehicles,
     normalizeDrivers,
