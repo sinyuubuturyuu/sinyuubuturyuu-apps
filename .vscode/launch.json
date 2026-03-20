@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Test Launcher",
+      "name": "Debug Test Launcher (Manual)",
       "type": "node",
       "request": "launch",
       "program": "${workspaceFolder}/dev-launcher-server.cjs",
