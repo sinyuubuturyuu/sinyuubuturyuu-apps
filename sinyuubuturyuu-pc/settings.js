@@ -360,7 +360,11 @@
     const app = getOrCreateFirebaseApp(config, appName);
     const auth = app.auth();
     if (syncOptions.useAnonymousAuth !== false && !auth.currentUser) {
-      await auth.signInAnonymously();
+      try {
+        await auth.signInAnonymously();
+      } catch (error) {
+        console.warn("Anonymous auth failed, continuing without it:", error);
+      }
     }
 
     return app.firestore();
@@ -562,8 +566,14 @@
     let fallbackSnapshot = null;
     for (let index = 0; index < refs.length; index += 1) {
       const ref = refs[index].ref;
-      const snapshot = await ref.get();
       const refLabel = describeRefSource(ref);
+      let snapshot = null;
+      try {
+        snapshot = await ref.get();
+      } catch (error) {
+        inspected.push(refLabel + "=error:" + formatErrorReason(error));
+        continue;
+      }
       if (!snapshot || !snapshot.exists) {
         inspected.push(refLabel + "=missing");
         continue;
