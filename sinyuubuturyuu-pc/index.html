@@ -7,9 +7,9 @@
   <meta name="description" content="月次タイヤ点検表と月次日常点検表の統合ランチャー">
   <link rel="icon" href="./icons/icon-sinyuubuturyuu-pc.png" type="image/png">
   <link rel="apple-touch-icon" href="./icons/icon-sinyuubuturyuu-pc.png">
-  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="manifest" href="./manifest.webmanifest?v=20260321b">
   <meta name="theme-color" content="#ffffff">
-  <link rel="stylesheet" href="./shell.css">
+  <link rel="stylesheet" href="./shell.css?v=20260321b">
 </head>
 <body class="shell-body">
   <main class="shell-page">
@@ -32,7 +32,7 @@
     </section>
   </main>
 
-  <script src="./launcher-window.js"></script>
+  <script src="./launcher-window.js?v=20260321b"></script>
   <script>
     (function () {
       const tireInspectionButton = document.getElementById("tireInspectionButton");
@@ -53,7 +53,7 @@
         }
 
         window.addEventListener("load", function () {
-          navigator.serviceWorker.register("./sw.js").catch(function (error) {
+          navigator.serviceWorker.register("./sw.js?v=20260321b").catch(function (error) {
             console.warn("Failed to register service worker:", error);
           });
         });
