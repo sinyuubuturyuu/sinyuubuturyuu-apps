@@ -288,6 +288,17 @@ body {
   background: rgba(176, 0, 32, 0.12);
 }
 
+.version-badge {
+  justify-self: start;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(12, 93, 125, 0.12);
+  color: var(--primary);
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
 .value-list {
   display: grid;
   gap: 10px;
