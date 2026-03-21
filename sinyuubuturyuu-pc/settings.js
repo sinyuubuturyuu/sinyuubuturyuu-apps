@@ -527,7 +527,7 @@
 
     for (let index = 0; index < fieldNames.length; index += 1) {
       const fieldName = fieldNames[index];
-      const values = data && Array.isArray(data[fieldName]) ? data[fieldName] : null;
+      const values = readArrayFromCandidate(data, fieldName);
       if (!values) {
         continue;
       }
@@ -540,6 +540,40 @@
     }
 
     return [];
+  }
+
+  function readArrayFromCandidate(source, fieldName) {
+    if (!source || typeof source !== "object") {
+      return null;
+    }
+
+    const directValues = Array.isArray(source[fieldName]) ? source[fieldName] : null;
+    if (directValues) {
+      return directValues;
+    }
+
+    const nestedSource = source[fieldName];
+    if (!nestedSource || typeof nestedSource !== "object") {
+      return null;
+    }
+
+    const nestedFieldNames = ["values", "items", "rows", "list", "data"];
+    for (let index = 0; index < nestedFieldNames.length; index += 1) {
+      const nestedFieldName = nestedFieldNames[index];
+      const nestedValues = Array.isArray(nestedSource[nestedFieldName]) ? nestedSource[nestedFieldName] : null;
+      if (nestedValues) {
+        return nestedValues;
+      }
+    }
+
+    const arrayValues = Object.keys(nestedSource).reduce(function (result, key) {
+      if (result) {
+        return result;
+      }
+      return Array.isArray(nestedSource[key]) ? nestedSource[key] : null;
+    }, null);
+
+    return arrayValues;
   }
 
   async function readBackupRecord(definition) {

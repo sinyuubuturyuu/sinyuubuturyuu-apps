@@ -369,6 +369,19 @@ function getStringArrayFromFieldNames(source, fieldNames = ["values"]) {
   return [];
 }
 
+function readReferenceValuesFromDoc(snapshot, referenceKind) {
+  const source = snapshot && snapshot.exists() ? snapshot.data() : {};
+  const referenceConfig = REFERENCE_SOURCE_CONFIG[referenceKind];
+
+  if (!referenceConfig) {
+    return [];
+  }
+
+  return referenceKind === REFERENCE_SOURCE_KIND.DRIVERS
+    ? sharedSettings.normalizeDrivers(getStringArrayFromFieldNames(source, referenceConfig.fieldNames))
+    : sortReferenceRows(getStringArrayFromFieldNames(source, referenceConfig.fieldNames));
+}
+
 function extractReferenceOptionsFromSyainmeibo(source) {
   return {
     vehicles: sortReferenceRows(
@@ -447,14 +460,28 @@ async function loadLegacyReferenceOptions(runtime) {
   ]);
 
   return {
-    vehicles: sortReferenceRows(getStringArray(vehicleSnapshot.exists() ? vehicleSnapshot.data() : {})),
-    drivers: sharedSettings.normalizeDrivers(
-      getStringArray(driverSnapshot.exists() ? driverSnapshot.data() : {})
-    ),
+    vehicles: readReferenceValuesFromDoc(vehicleSnapshot, REFERENCE_SOURCE_KIND.VEHICLES),
+    drivers: readReferenceValuesFromDoc(driverSnapshot, REFERENCE_SOURCE_KIND.DRIVERS),
   };
 }
 
-async function saveSyainmeiboReferenceValues(runtime, referenceKind, values) {
+async function loadSyainmeiboReferenceOptions(runtime) {
+  const { db, firestoreModule } = runtime;
+  const snapshot = await firestoreModule.getDoc(
+    firestoreModule.doc(db, REFERENCE_SYAINMEIBO_DOC.collection, REFERENCE_SYAINMEIBO_DOC.id)
+  );
+
+  if (!snapshot.exists()) {
+    return {
+      vehicles: [],
+      drivers: [],
+    };
+  }
+
+  return extractReferenceOptionsFromSyainmeibo(snapshot.data() || {});
+}
+
+async function saveReferenceValuesToDoc(runtime, targetDoc, referenceKind, values) {
   const referenceConfig = REFERENCE_SOURCE_CONFIG[referenceKind];
   if (!referenceConfig) {
     throw new Error(`Unknown reference kind: ${referenceKind}`);
@@ -464,9 +491,6 @@ async function saveSyainmeiboReferenceValues(runtime, referenceKind, values) {
     ? sharedSettings.normalizeDrivers(values)
     : [...new Set(values.map((value) => String(value ?? "").trim()).filter(Boolean))];
   const { db, firestoreModule } = runtime;
-  const targetDoc = referenceKind === REFERENCE_SOURCE_KIND.DRIVERS
-    ? REFERENCE_DRIVER_SETTINGS_DOC
-    : REFERENCE_VEHICLE_SETTINGS_DOC;
   const nowIso = new Date().toISOString();
   await firestoreModule.setDoc(
     firestoreModule.doc(db, targetDoc.collection, targetDoc.id),
@@ -486,24 +510,28 @@ async function saveSyainmeiboReferenceValues(runtime, referenceKind, values) {
   return normalizedValues;
 }
 
+async function saveSyainmeiboReferenceValues(runtime, referenceKind, values) {
+  return saveReferenceValuesToDoc(runtime, REFERENCE_SYAINMEIBO_DOC, referenceKind, values);
+}
+
+async function saveLegacyReferenceValues(runtime, referenceKind, values) {
+  const targetDoc = referenceKind === REFERENCE_SOURCE_KIND.DRIVERS
+    ? REFERENCE_DRIVER_SETTINGS_DOC
+    : REFERENCE_VEHICLE_SETTINGS_DOC;
+  return saveReferenceValuesToDoc(runtime, targetDoc, referenceKind, values);
+}
+
 async function loadReferenceOptionsFromFirebase() {
   const runtime = await getReferenceSettingsRuntime();
   await ensureReferenceSettingsAuth(runtime);
-  const { db, firestoreModule } = runtime;
+  const syainmeiboOptions = await loadSyainmeiboReferenceOptions(runtime);
   const legacyOptions = await loadLegacyReferenceOptions(runtime);
-  const driverSnapshot = await firestoreModule.getDoc(
-    firestoreModule.doc(db, REFERENCE_DRIVER_SETTINGS_DOC.collection, REFERENCE_DRIVER_SETTINGS_DOC.id)
-  );
-  const rawDrivers = getStringArray(driverSnapshot.exists() ? driverSnapshot.data() : {});
-  const normalizedDrivers = sharedSettings.normalizeDrivers(rawDrivers);
-
-  if (!arraysEqual(rawDrivers, normalizedDrivers) && normalizedDrivers.length) {
-    await saveSyainmeiboReferenceValues(runtime, REFERENCE_SOURCE_KIND.DRIVERS, normalizedDrivers);
-  }
+  const vehicles = syainmeiboOptions.vehicles.length ? syainmeiboOptions.vehicles : legacyOptions.vehicles;
+  const drivers = syainmeiboOptions.drivers.length ? syainmeiboOptions.drivers : legacyOptions.drivers;
 
   return {
-    vehicles: legacyOptions.vehicles,
-    drivers: normalizedDrivers,
+    vehicles: vehicles,
+    drivers: drivers,
   };
 }
 
@@ -519,6 +547,7 @@ async function saveReferenceValues(referenceKind, values) {
     : [...new Set(values.map((value) => String(value ?? "").trim()).filter(Boolean))];
 
   await saveSyainmeiboReferenceValues(runtime, referenceKind, normalizedValues);
+  await saveLegacyReferenceValues(runtime, referenceKind, normalizedValues);
 
   return normalizedValues;
 }
@@ -531,11 +560,20 @@ async function refreshReferenceOptions() {
     const referenceOptions = await loadReferenceOptionsFromFirebase();
     const normalizedVehicles = sortReferenceRows(referenceOptions.vehicles);
     const normalizedDrivers = sharedSettings.normalizeDrivers(referenceOptions.drivers);
-    sharedSettings.saveVehicles(normalizedVehicles);
-    sharedSettings.saveDrivers(normalizedDrivers);
+    const currentState = sharedSettings.ensureState();
+    const nextVehicles = normalizedVehicles.length ? normalizedVehicles : currentState.vehicles;
+    const nextDrivers = normalizedDrivers.length ? normalizedDrivers : currentState.drivers;
+
+    if (normalizedVehicles.length) {
+      sharedSettings.saveVehicles(nextVehicles);
+    }
+    if (normalizedDrivers.length) {
+      sharedSettings.saveDrivers(nextDrivers);
+    }
+
     state.referenceOptions = {
-      vehicles: normalizedVehicles,
-      drivers: normalizedDrivers,
+      vehicles: nextVehicles,
+      drivers: nextDrivers,
       loading: false,
     };
     renderSettings();
