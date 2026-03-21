@@ -414,6 +414,31 @@
       .doc(LEGACY_DIRECTORY_DOC_ID);
   }
 
+  function getLegacyPrimaryDocRef() {
+    if (!state.db) {
+      return null;
+    }
+
+    return state.db
+      .collection(getCollectionName())
+      .doc(LEGACY_DIRECTORY_DOC_ID);
+  }
+
+  function appendBackupRef(refEntries, ref) {
+    if (!ref) {
+      return;
+    }
+
+    const appName = ref.firestore && ref.firestore.app ? ref.firestore.app.name : "";
+    const refPath = ref.path || ref.id || "";
+    const key = appName + "::" + refPath;
+    if (refEntries.some(function (entry) { return entry.key === key; })) {
+      return;
+    }
+
+    refEntries.push({ key: key, ref: ref });
+  }
+
   async function resolveBackupDocRef(definition) {
     if (state.directoryEnabled) {
       await ensureDirectoryReady();
@@ -456,13 +481,21 @@
       return;
     }
 
-    const backups = await Promise.all([
-      readBackupRecord(VEHICLE_BACKUP),
-      readBackupRecord(DRIVER_BACKUP)
-    ]);
+    try {
+      const backups = await Promise.all([
+        readBackupRecord(VEHICLE_BACKUP),
+        readBackupRecord(DRIVER_BACKUP)
+      ]);
 
-    state.backupMeta.vehicles = backups[0] && backups[0].values.length ? backups[0].meta : null;
-    state.backupMeta.drivers = backups[1] && backups[1].values.length ? backups[1].meta : null;
+      state.backupMeta.vehicles = backups[0] && backups[0].values.length ? backups[0].meta : null;
+      state.backupMeta.drivers = backups[1] && backups[1].values.length ? backups[1].meta : null;
+    } catch (error) {
+      state.directoryError = formatErrorReason(error);
+      state.backupMeta.vehicles = null;
+      state.backupMeta.drivers = null;
+      console.warn("Failed to refresh backup metadata:", error);
+    }
+
     render();
   }
 
@@ -488,18 +521,28 @@
 
   async function readBackupRecord(definition) {
     const refs = [];
-    const primaryRef = await resolveBackupDocRef(definition);
-    refs.push(primaryRef);
 
-    const legacyRef = getLegacyDirectoryDocRef();
-    if (legacyRef) {
-      refs.push(legacyRef);
+    if (state.directoryEnabled) {
+      try {
+        await ensureDirectoryReady();
+      } catch {
+        // Fall back to primary project refs below.
+      }
+      appendBackupRef(refs, getDirectoryDocRef(definition));
+      appendBackupRef(refs, getLegacyDirectoryDocRef());
+    }
+
+    appendBackupRef(refs, state.db ? getBackupDocRef(definition) : null);
+    appendBackupRef(refs, getLegacyPrimaryDocRef());
+
+    if (!refs.length) {
+      return null;
     }
 
     let fallbackSnapshot = null;
     for (let index = 0; index < refs.length; index += 1) {
-      const snapshot = await refs[index].get();
-      if (!backup || !backup.snapshot || !backup.snapshot.exists || !backup.values.length) {
+      const snapshot = await refs[index].ref.get();
+      if (!snapshot || !snapshot.exists) {
         continue;
       }
 
