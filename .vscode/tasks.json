@@ -2,12 +2,16 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Run Test Launcher",
-      "detail": "Normal run without debugger",
+      "label": "Start Test Launcher",
+      "detail": "Start the local launcher without VS Code debugger hooks",
       "type": "shell",
-      "command": "node",
+      "command": "powershell",
       "args": [
-        "dev-launcher-server.cjs"
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        "Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue; Remove-Item Env:VSCODE_INSPECTOR_OPTIONS -ErrorAction SilentlyContinue; & node .\\dev-launcher-server.cjs"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -16,7 +20,19 @@
         "kind": "build",
         "isDefault": true
       },
-      "problemMatcher": []
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "custom",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "."
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": ".",
+          "endsPattern": "Launcher server running at http://127\\.0\\.0\\.1:\\d+"
+        }
+      }
     }
   ]
 }

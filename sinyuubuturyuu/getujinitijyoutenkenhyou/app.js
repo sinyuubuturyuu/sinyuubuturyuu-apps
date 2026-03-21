@@ -201,9 +201,14 @@ async function handleStart(event) {
   try {
     state.session = { vehicle, driver };
     const completedAllMonths = await refreshSessionState({
-      preferredMonth: state.targetMonth || getCurrentYearMonth(),
-      showMonthlyCompleteOnEmpty: true
+      preferredMonth: state.targetMonth || getCurrentYearMonth()
     });
+    if (!state.availableMonths.length) {
+      state.session = null;
+      setEntryStatus("未入力月はありません。ランチャー画面で完了画像が表示されます。", false, true);
+      await refreshEntrySelectionState();
+      return;
+    }
     if (!completedAllMonths) {
       switchScreen("inspection");
       setInspectionStatus(INSPECTION_GUIDE_MESSAGE, false, true);

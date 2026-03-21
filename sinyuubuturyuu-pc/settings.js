@@ -124,7 +124,7 @@
     if (!values.length) {
       const empty = document.createElement("div");
       empty.className = "empty-list";
-      empty.textContent = "まだ登録されていません。";
+      empty.textContent = "まだ登録されていません";
       container.appendChild(empty);
       return;
     }
@@ -186,7 +186,7 @@
     }
 
     if (state.shared.vehicles.includes(value)) {
-      setGlobalStatus("同じ車両番号はすでに登録されています。", true);
+      setGlobalStatus("その車両番号は既に登録されています。", true);
       return;
     }
 
@@ -201,6 +201,10 @@
     const reading = sharedSettings.normalizeText(elements.driverReadingInput.value);
     if (!name) {
       setGlobalStatus("運転者名を入力してください。", true);
+      return;
+    }
+    if (!reading) {
+      setGlobalStatus("読み仮名を入力してください。", true);
       return;
     }
 
@@ -240,13 +244,13 @@
       return;
     }
 
-    if (!window.confirm("この端末内の車両番号を全件削除しますか？\nFirebase バックアップは削除しません。")) {
+    if (!window.confirm("登録済みの車両番号をすべて削除しますか？\nFirebase バックアップは削除されません。")) {
       return;
     }
 
     sharedSettings.saveVehicles([]);
     render();
-    setGlobalStatus("この端末内の車両番号を全件削除しました。Firebase バックアップは残っています。");
+    setGlobalStatus("登録済みの車両番号をすべて削除しました。Firebase バックアップは残っています。");
   }
 
   function clearAllDrivers() {
@@ -254,44 +258,46 @@
       return;
     }
 
-    if (!window.confirm("この端末内の運転者名を全件削除しますか？\nFirebase バックアップは削除しません。")) {
+    if (!window.confirm("登録済みの運転者名をすべて削除しますか？\nFirebase バックアップは削除されません。")) {
       return;
     }
 
     sharedSettings.saveDrivers([]);
     render();
-    setGlobalStatus("この端末内の運転者名を全件削除しました。Firebase バックアップは残っています。");
+    setGlobalStatus("登録済みの運転者名をすべて削除しました。Firebase バックアップは残っています。");
   }
 
   async function initializeCloud() {
     state.directoryEnabled = hasDirectorySyncTarget();
 
+    state.db = null;
+    state.directoryDb = null;
+    state.directoryError = "";
+
     try {
       state.db = await ensurePrimaryDb();
-      state.cloudReady = true;
-      state.directoryDb = null;
-
-      if (state.directoryEnabled) {
-        try {
-          state.directoryDb = await ensureDirectoryDb();
-          state.directoryError = "";
-        } catch (error) {
-          state.directoryDb = null;
-          state.directoryError = formatErrorReason(error);
-          console.warn("Failed to initialize employee directory cloud:", error);
-        }
-      }
-
-      await refreshBackups();
     } catch (error) {
-      state.cloudReady = false;
-      state.db = null;
-      state.directoryDb = null;
-      state.directoryError = "";
+      console.warn("Failed to initialize primary settings cloud:", error);
+    }
+
+    if (state.directoryEnabled) {
+      try {
+        state.directoryDb = await ensureDirectoryDb();
+      } catch (error) {
+        state.directoryDb = null;
+        state.directoryError = formatErrorReason(error);
+        console.warn("Failed to initialize employee directory cloud:", error);
+      }
+    }
+
+    state.cloudReady = state.directoryEnabled ? Boolean(state.directoryDb) : Boolean(state.db);
+    if (!state.cloudReady) {
       render();
       setGlobalStatus("Firebase に接続できないため、バックアップ機能は使えません。", true);
-      console.warn("Failed to initialize settings cloud:", error);
+      return;
     }
+
+    await refreshBackups();
   }
 
   async function ensurePrimaryDb() {
@@ -378,6 +384,22 @@
       .doc(getDocId(definition, syncOptions));
   }
 
+  async function resolveBackupDocRef(definition) {
+    if (state.directoryEnabled) {
+      await ensureDirectoryReady();
+      const directoryRef = getDirectoryDocRef(definition);
+      if (directoryRef) {
+        return directoryRef;
+      }
+    }
+
+    if (state.db) {
+      return getBackupDocRef(definition);
+    }
+
+    throw new Error("firebase_unavailable");
+  }
+
   async function ensureDirectoryReady() {
     if (!state.directoryEnabled) {
       return null;
@@ -405,8 +427,12 @@
     }
 
     const snapshots = await Promise.all([
-      getBackupDocRef(VEHICLE_BACKUP).get(),
-      getBackupDocRef(DRIVER_BACKUP).get()
+      resolveBackupDocRef(VEHICLE_BACKUP).then(function (ref) {
+        return ref.get();
+      }),
+      resolveBackupDocRef(DRIVER_BACKUP).then(function (ref) {
+        return ref.get();
+      })
     ]);
 
     state.backupMeta.vehicles = snapshots[0].exists ? buildBackupMeta(snapshots[0]) : null;
@@ -434,35 +460,19 @@
     render();
 
     try {
-      await getBackupDocRef(definition).set(buildBackupPayload(definition, values, "integrated-settings"));
-
-      let directorySaveFailed = false;
-      let directoryError = "";
-      if (state.directoryEnabled) {
-        try {
-          await ensureDirectoryReady();
-          await getDirectoryDocRef(definition).set(
-            buildBackupPayload(definition, values, "integrated-settings-directory")
-          );
-          state.directoryError = "";
-        } catch (error) {
-          directorySaveFailed = true;
-          directoryError = formatErrorReason(error);
-          state.directoryError = directoryError;
-          console.warn("Failed to save employee directory backup:", error);
-        }
-      }
+      const backupRef = await resolveBackupDocRef(definition);
+      const source = state.directoryEnabled ? "integrated-settings-directory" : "integrated-settings";
+      await backupRef.set(buildBackupPayload(definition, values, source));
+      state.directoryError = "";
 
       await refreshBackups();
-      if (directorySaveFailed) {
-        const detail = directoryError ? " (" + directoryError + ")" : "";
-        setGlobalStatus(definition.label + "のバックアップを保存しました。社員名簿用 Firebase への追加保存は失敗しました。" + detail, true);
-      } else if (state.directoryEnabled) {
-        setGlobalStatus(definition.label + "のバックアップを保存しました。社員名簿用 Firebase にも保存しました。");
+      if (state.directoryEnabled) {
+        setGlobalStatus(definition.label + "をバックアップしました。syainmeibo-d78af に保存しました。");
       } else {
-        setGlobalStatus(definition.label + "のバックアップを保存しました。");
+        setGlobalStatus(definition.label + "をバックアップしました。");
       }
     } catch (error) {
+      state.directoryError = formatErrorReason(error);
       setGlobalStatus(definition.label + "のバックアップ保存に失敗しました。", true);
       console.warn("Failed to save backup:", error);
     } finally {
@@ -504,7 +514,8 @@
     render();
 
     try {
-      const snapshot = await getBackupDocRef(definition).get();
+      const backupRef = await resolveBackupDocRef(definition);
+      const snapshot = await backupRef.get();
       if (!snapshot.exists) {
         setGlobalStatus(definition.label + "のバックアップはありません。", true);
         return;
@@ -522,6 +533,7 @@
       await refreshBackups();
       setGlobalStatus(definition.label + "をバックアップから復元しました。");
     } catch (error) {
+      state.directoryError = formatErrorReason(error);
       setGlobalStatus(definition.label + "の復元に失敗しました。", true);
       console.warn("Failed to restore backup:", error);
     } finally {

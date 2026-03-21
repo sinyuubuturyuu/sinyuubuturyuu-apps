@@ -1,11 +1,11 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
-const os = require("os");
 
 const rootDir = __dirname;
-const port = Number(process.argv[2] || process.env.PORT || 8080);
-const host = process.env.HOST || "0.0.0.0";
+const requestedPort = Number(process.argv[2] || process.env.PORT || 8080);
+const host = "127.0.0.1";
+const maxPortAttempts = 20;
 
 const mimeTypes = new Map([
   [".html", "text/html; charset=utf-8"],
@@ -24,33 +24,6 @@ const mimeTypes = new Map([
 function send(response, statusCode, headers, body) {
   response.writeHead(statusCode, headers);
   response.end(body);
-}
-
-function isPrivateIpv4(address) {
-  return /^10\./.test(address)
-    || /^192\.168\./.test(address)
-    || /^172\.(1[6-9]|2\d|3[0-1])\./.test(address);
-}
-
-function getLocalAddresses() {
-  const interfaces = os.networkInterfaces();
-  const addresses = [];
-
-  Object.values(interfaces).forEach((entries) => {
-    (entries || []).forEach((entry) => {
-      if (!entry || entry.internal || entry.family !== "IPv4" || !entry.address) {
-        return;
-      }
-      if (!isPrivateIpv4(entry.address)) {
-        return;
-      }
-      if (!addresses.includes(entry.address)) {
-        addresses.push(entry.address);
-      }
-    });
-  });
-
-  return addresses;
 }
 
 function safeResolve(requestPath) {
@@ -79,10 +52,11 @@ function serveJson(response, payload) {
 
 const server = http.createServer((request, response) => {
   if ((request.url || "").startsWith("/__dev/meta")) {
+    const address = server.address();
+    const activePort = address && typeof address === "object" ? address.port : requestedPort;
     serveJson(response, {
-      port,
+      port: activePort,
       host,
-      localAddresses: getLocalAddresses(),
       mobileAppPath: "/sinyuubuturyuu/index.html",
       pcAppPath: "/sinyuubuturyuu-pc/index.html"
     });
@@ -115,17 +89,24 @@ const server = http.createServer((request, response) => {
   });
 });
 
-server.listen(port, host, () => {
-  const localhostUrl = `http://127.0.0.1:${port}`;
-  console.log(`Launcher server running at ${localhostUrl}`);
+function startServer(port, attemptsRemaining) {
+  server.once("error", (error) => {
+    if (error && error.code === "EADDRINUSE" && attemptsRemaining > 0) {
+      const nextPort = port + 1;
+      console.warn(`Port ${port} is already in use. Retrying on ${nextPort}...`);
+      startServer(nextPort, attemptsRemaining - 1);
+      return;
+    }
 
-  const localAddresses = getLocalAddresses();
-  if (localAddresses.length) {
-    console.log("LAN URLs:");
-    localAddresses.forEach((address) => {
-      console.log(`  http://${address}:${port}`);
-    });
-  } else {
-    console.log("LAN URLs: not found");
-  }
-});
+    throw error;
+  });
+
+  server.listen(port, host, () => {
+    const address = server.address();
+    const activePort = address && typeof address === "object" ? address.port : port;
+    const localhostUrl = `http://127.0.0.1:${activePort}`;
+    console.log(`Launcher server running at ${localhostUrl}`);
+  });
+}
+
+startServer(requestedPort, maxPortAttempts);

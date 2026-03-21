@@ -11,7 +11,6 @@
     TRUCK_TYPES: "truckTypes"
   };
   const SETTINGS_BACKUP_SLOT = 1;
-  const SETTINGS_DIRECTORY_DOC_ID = "syainmeibo";
   const SETTINGS_DIRECTORY_KIND_CONFIG = Object.freeze({
     [SETTINGS_BACKUP_KIND.VEHICLES]: Object.freeze({
       valuesField: "車両番号",
@@ -30,9 +29,13 @@
     firebase: null,
     auth: null,
     db: null,
+    directoryApp: null,
+    directoryAuth: null,
+    directoryDb: null,
     uid: "anon",
     deviceId: null,
     readyPromise: null,
+    directoryReadyPromise: null,
     flushTimer: null,
     saveTimer: null,
     flushing: false
@@ -313,13 +316,48 @@
     return Boolean(getSettingsDirectoryConfig(kind));
   }
 
-  function getSettingsDirectoryDocRef() {
-    if (!state.db) return null;
-    const collection = sanitizeId(state.options.settingsBackupCollection, "monthly_tire_settings_backup");
-    return state.db.collection(collection).doc(SETTINGS_DIRECTORY_DOC_ID);
+  function getOrCreateFirebaseApp(config, appName) {
+    if (!appName) {
+      if (!state.firebase.apps.length) {
+        return state.firebase.initializeApp(config);
+      }
+      return state.firebase.app();
+    }
+
+    const existingApp = state.firebase.apps.find((app) => app.name === appName);
+    if (existingApp) {
+      return existingApp;
+    }
+
+    return state.firebase.initializeApp(config, appName);
+  }
+
+  function getSettingsDirectoryDocId(kind) {
+    const syncOptions = window.APP_FIREBASE_DIRECTORY_SYNC_OPTIONS || {};
+    const docIds = syncOptions.docIds || {};
+    if (kind === SETTINGS_BACKUP_KIND.VEHICLES) {
+      return sanitizeId(docIds.vehicles, "monthly_tire_company_settings_backup_vehicles_slot1");
+    }
+    if (kind === SETTINGS_BACKUP_KIND.DRIVERS) {
+      return sanitizeId(docIds.drivers, "monthly_tire_company_settings_backup_drivers_slot1");
+    }
+    return "";
+  }
+
+  function getSettingsDirectoryDocRef(kind) {
+    if (!state.directoryDb) return null;
+    const docId = getSettingsDirectoryDocId(kind);
+    if (!docId) return null;
+    const syncOptions = window.APP_FIREBASE_DIRECTORY_SYNC_OPTIONS || {};
+    const collection = sanitizeId(syncOptions.collection, "monthly_tire_autosave");
+    return state.directoryDb.collection(collection).doc(docId);
   }
 
   function normalizeSettingsDirectoryBackup(kind, slot, data, metadataOnly) {
+    const directBackup = normalizeSettingsBackupDoc(kind, slot, data, metadataOnly);
+    if (directBackup) {
+      return directBackup;
+    }
     const config = getSettingsDirectoryConfig(kind);
     if (!config || !data || typeof data !== "object") return null;
     const values = normalizeSettingsBackupValues(data[config.valuesField]);
@@ -378,10 +416,55 @@
 
     return state.readyPromise;
   }
+
+  async function ensureDirectoryFirebaseReady() {
+    if (!state.initialized || !state.options || !state.options.enabled) return false;
+    if (state.directoryDb) return true;
+    if (state.directoryReadyPromise) return state.directoryReadyPromise;
+
+    state.directoryReadyPromise = (async () => {
+      const config = window.APP_FIREBASE_DIRECTORY_CONFIG || {};
+      const syncOptions = window.APP_FIREBASE_DIRECTORY_SYNC_OPTIONS || {};
+      const required = ["apiKey", "authDomain", "projectId", "appId"];
+      const missing = required.filter((key) => !String(config[key] || "").trim());
+      if (!syncOptions.enabled || missing.length > 0) {
+        return false;
+      }
+
+      state.firebase = state.firebase || await ensureFirebaseSdk();
+      const app = getOrCreateFirebaseApp(config, syncOptions.appName || "employee-directory");
+      const auth = app.auth();
+      if (syncOptions.useAnonymousAuth !== false) {
+        try {
+          if (!auth.currentUser) await auth.signInAnonymously();
+        } catch (error) {
+          warn("Directory anonymous auth failed. Check Firestore/Auth rules.", error);
+        }
+      }
+
+      state.directoryApp = app;
+      state.directoryAuth = auth;
+      state.directoryDb = app.firestore();
+      state.uid = (auth.currentUser && auth.currentUser.uid) || state.uid || "anon";
+      state.deviceId = state.deviceId || getOrCreateDeviceId();
+      return true;
+    })().finally(() => {
+      state.directoryReadyPromise = null;
+    });
+
+    return state.directoryReadyPromise;
+  }
   function toDocData(entry) {
     const inspectionMonth = extractInspectionMonth(entry);
     const basicInfo = extractBasicInfo(entry);
     const basicSignature = buildBasicSignature(entry);
+    const payload = entry && entry.payload && typeof entry.payload === "object" ? entry.payload : {};
+    const current = payload && payload.current && typeof payload.current === "object"
+      ? deepClone(payload.current)
+      : null;
+    const previous = payload && payload.previous && typeof payload.previous === "object"
+      ? deepClone(payload.previous)
+      : null;
     return {
       companyCode: state.options.companyCode,
       deviceId: state.deviceId,
@@ -391,7 +474,9 @@
       lastSource: entry.source,
       clientUpdatedAt: entry.clientUpdatedAt,
       updatedAt: state.firebase.firestore.FieldValue.serverTimestamp(),
-      state: entry.payload
+      current,
+      previous,
+      state: payload
     };
   }
 
@@ -443,25 +528,22 @@
       return { ok: false, reason: "empty_values", backup: null };
     }
 
-    const ready = await ensureFirebaseReady();
-    const docRef = getSettingsDirectoryDocRef();
+    const ready = await ensureDirectoryFirebaseReady();
+    const docRef = getSettingsDirectoryDocRef(kind);
     if (!ready || !docRef || !state.firebase) {
       return { ok: false, reason: "firebase_unready", backup: null };
     }
 
     const nowIso = new Date().toISOString();
     const payload = {
-      [config.valuesField]: normalizedValues,
-      [config.metaField]: {
-        kind,
-        slot,
-        valueCount: normalizedValues.length,
-        clientUpdatedAt: nowIso,
-        updatedAt: state.firebase.firestore.FieldValue.serverTimestamp(),
-        updatedByUid: state.uid || "anon",
-        updatedByDeviceId: state.deviceId || "",
-        meta: meta && typeof meta === "object" ? deepClone(meta) : {}
-      },
+      kind,
+      slot,
+      values: normalizedValues,
+      valueCount: normalizedValues.length,
+      clientUpdatedAt: nowIso,
+      updatedByUid: state.uid || "anon",
+      updatedByDeviceId: state.deviceId || "",
+      meta: meta && typeof meta === "object" ? deepClone(meta) : {},
       updatedAt: state.firebase.firestore.FieldValue.serverTimestamp()
     };
 
@@ -512,8 +594,8 @@
       return { ok: false, reason: "invalid_target", backup: null };
     }
 
-    const ready = await ensureFirebaseReady();
-    const docRef = getSettingsDirectoryDocRef();
+    const ready = await ensureDirectoryFirebaseReady();
+    const docRef = getSettingsDirectoryDocRef(kind);
     if (!ready || !docRef) {
       return { ok: false, reason: "firebase_unready", backup: null };
     }
@@ -572,24 +654,18 @@
       return legacyDeleteResult;
     }
 
-    const ready = await ensureFirebaseReady();
-    const docRef = getSettingsDirectoryDocRef();
-    if (!ready || !docRef || !state.firebase) {
+    const ready = await ensureDirectoryFirebaseReady();
+    const docRef = getSettingsDirectoryDocRef(kind);
+    if (!ready || !docRef) {
       return { ok: false, reason: "firebase_unready" };
     }
 
     try {
       const snap = await docRef.get();
-      const backup = snap.exists ? normalizeSettingsDirectoryBackup(kind, slot, snap.data(), false) : null;
-      if (!backup) {
+      if (!snap.exists) {
         return legacyDeleteResult.ok ? { ok: true, reason: "ok" } : { ok: false, reason: "not_found" };
       }
-
-      await docRef.update({
-        [config.valuesField]: state.firebase.firestore.FieldValue.delete(),
-        [config.metaField]: state.firebase.firestore.FieldValue.delete(),
-        updatedAt: state.firebase.firestore.FieldValue.serverTimestamp()
-      });
+      await docRef.delete();
       return { ok: true, reason: "ok" };
     } catch (error) {
       warn("Settings directory delete failed", error);

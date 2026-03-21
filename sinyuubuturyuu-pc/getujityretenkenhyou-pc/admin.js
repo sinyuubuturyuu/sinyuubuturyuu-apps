@@ -87,7 +87,9 @@
     filteredRows: [],
     expandedDocIds: new Set(),
     db: null,
+    settingsDb: null,
     collection: DEFAULT_COLLECTION,
+    settingsCollection: DEFAULT_COLLECTION,
     sort: {
       field: "inspectionDate",
       order: "desc"
@@ -323,12 +325,14 @@
   }
 
   async function loadSettingsDocsFromFirestore() {
-    if (!state.db || !SETTINGS_DOC_IDS.length) {
+    const settingsDb = state.settingsDb || state.db;
+    const settingsCollection = state.settingsCollection || state.collection;
+    if (!settingsDb || !SETTINGS_DOC_IDS.length) {
       return [];
     }
 
     const settingsSnaps = await Promise.all(
-      SETTINGS_DOC_IDS.map((docId) => state.db.collection(state.collection).doc(docId).get())
+      SETTINGS_DOC_IDS.map((docId) => settingsDb.collection(settingsCollection).doc(docId).get())
     );
 
     return settingsSnaps.filter((docSnap) => docSnap && docSnap.exists);
@@ -2015,24 +2019,65 @@
     }
   }
 
+  function getOrCreateFirebaseApp(config, appName) {
+    if (!appName) {
+      if (!window.firebase.apps.length) {
+        return window.firebase.initializeApp(config);
+      }
+      return window.firebase.app();
+    }
+
+    const existingApp = window.firebase.apps.find(function (app) {
+      return app.name === appName;
+    });
+    if (existingApp) {
+      return existingApp;
+    }
+
+    return window.firebase.initializeApp(config, appName);
+  }
+
   async function initFirebase() {
     if (!window.firebase || !window.APP_FIREBASE_CONFIG) {
       throw new Error("Firebase設定の読み込みに失敗しました。firebase/firebase-config.js を確認してください。");
     }
 
-    if (!window.firebase.apps.length) {
-      window.firebase.initializeApp(window.APP_FIREBASE_CONFIG);
-    }
-
     const syncOptions = window.APP_FIREBASE_SYNC_OPTIONS || {};
+    const primaryApp = getOrCreateFirebaseApp(window.APP_FIREBASE_CONFIG, null);
     state.collection = syncOptions.collection || DEFAULT_COLLECTION;
 
-    const auth = window.firebase.auth();
+    const auth = primaryApp.auth();
     if (syncOptions.useAnonymousAuth !== false && !auth.currentUser) {
       await auth.signInAnonymously();
     }
 
-    state.db = window.firebase.firestore();
+    state.db = primaryApp.firestore();
+    state.settingsDb = state.db;
+    state.settingsCollection = state.collection;
+
+    const directoryConfig = window.APP_FIREBASE_DIRECTORY_CONFIG;
+    const directorySyncOptions = window.APP_FIREBASE_DIRECTORY_SYNC_OPTIONS || {};
+    if (!directorySyncOptions.enabled || !directoryConfig) {
+      return;
+    }
+
+    try {
+      const directoryApp = getOrCreateFirebaseApp(
+        directoryConfig,
+        directorySyncOptions.appName || "employee-directory"
+      );
+      const directoryAuth = directoryApp.auth();
+      if (directorySyncOptions.useAnonymousAuth !== false && !directoryAuth.currentUser) {
+        await directoryAuth.signInAnonymously();
+      }
+
+      state.settingsDb = directoryApp.firestore();
+      state.settingsCollection = directorySyncOptions.collection || DEFAULT_COLLECTION;
+    } catch (error) {
+      console.warn("Failed to initialize employee directory settings source:", error);
+      state.settingsDb = state.db;
+      state.settingsCollection = state.collection;
+    }
   }
 
   async function loadRows(options = {}) {

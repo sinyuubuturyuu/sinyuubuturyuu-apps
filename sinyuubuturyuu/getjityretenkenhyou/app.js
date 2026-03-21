@@ -542,10 +542,7 @@
         source,
         savedAt: new Date().toISOString(),
         current: normalizeCurrent(current),
-        previous: previous ? normalizeCurrent(previous) : null,
-        vehicles: vehicles.slice(),
-        drivers: drivers.slice(),
-        truckTypes: truckTypes.slice()
+        previous: previous ? normalizeCurrent(previous) : null
       });
       const scheduleCloudSync = (source = "input") => {
         if (CLOUD_SYNC_ON_SUBMIT_ONLY) return;
@@ -2096,10 +2093,14 @@
           return;
         }
         const readingSource = rawReading || parsedName.reading;
+        if (!normalizeDriverReading(readingSource)) {
+          showToast("読み仮名（ひらがな）を入力してください");
+          el.newDriverReading.focus();
+          return;
+        }
         const normalizedEntry = normalizeDriverEntry(
           readingSource ? `${driverName}（${readingSource}）` : driverName
         );
-        const normalizedReading = parseDriverEntry(normalizedEntry).reading;
 
         const sameNameIndex = findDriverIndexByName(driverName);
         if (sameNameIndex >= 0) {
@@ -2131,10 +2132,6 @@
         el.newDriverName.value = "";
         el.newDriverReading.value = "";
         renderAll();
-        if (!normalizedReading && /[\u3400-\u9FFF]/.test(driverName)) {
-          showToast("乗務員を登録しました（ひらがなを入力すると、あいうえお順で並びます）");
-          return;
-        }
         showToast("乗務員を登録しました");
       }
 

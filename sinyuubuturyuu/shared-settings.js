@@ -22,7 +22,7 @@
   ]);
 
   const KATAKANA_RE = /[\u30A1-\u30F6]/g;
-  const DRIVER_WITH_READING_RE = /^(.*?)\s*（([^）]+)）$/;
+  const DRIVER_WITH_READING_RE = /^(.*?)[\s　]*[（(]([^（）()]+)[）)]$/;
   const JA_COLLATOR = new Intl.Collator("ja", {
     usage: "sort",
     sensitivity: "base",

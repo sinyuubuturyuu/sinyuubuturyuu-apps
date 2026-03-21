@@ -6,13 +6,14 @@ const APP_CONFIG = {
 };
 
 const MONTHLY_COMPLETE_IMAGE_SRC = "./getjityretenkenhyou/icons/monthly-complete.png";
-const REFERENCE_FIREBASE_CONFIG = Object.freeze(window.APP_FIREBASE_CONFIG || {
-  apiKey: "AIzaSyAlpiGkwyoEW8U8X7HpK4XiqfwW8e_YOdQ",
-  authDomain: "getujityretenkenhyou.firebaseapp.com",
-  projectId: "getujityretenkenhyou",
-  storageBucket: "getujityretenkenhyou.firebasestorage.app",
-  messagingSenderId: "818371379903",
-  appId: "1:818371379903:web:421a1b390e41a48d2cfc0a",
+const REFERENCE_FIREBASE_CONFIG = Object.freeze(window.APP_FIREBASE_DIRECTORY_CONFIG || {
+  apiKey: "AIzaSyBRfFhSznNAHdLPtgHqBTnLaRosAoFWuEA",
+  authDomain: "syainmeibo-d78af.firebaseapp.com",
+  projectId: "syainmeibo-d78af",
+  storageBucket: "syainmeibo-d78af.firebasestorage.app",
+  messagingSenderId: "379907949120",
+  appId: "1:379907949120:web:35fa133fd5e954be5f15a5",
+  measurementId: "G-7V1NZEGC18",
 });
 const REFERENCE_VEHICLE_SETTINGS_DOC = Object.freeze({
   collection: "monthly_tire_autosave",
@@ -58,7 +59,8 @@ const DAILY_INSPECTION_APP_SETTINGS = Object.freeze({
   useLocalFallbackWhenFirebaseIsMissing: true,
 });
 const DAILY_INSPECTION_STORAGE_NAMESPACE = "monthly_inspection_app_v1";
-const DAILY_INSPECTION_MIN_SELECTABLE_MONTH = "2026-01";
+const DAILY_INSPECTION_MIN_SELECTABLE_MONTH = "2025-10";
+const DAILY_INSPECTION_MAX_SELECTABLE_MONTH_COUNT = 4;
 const DAILY_INSPECTION_FIREBASE_REQUIRED_KEYS = ["apiKey", "authDomain", "projectId", "appId"];
 const DAILY_INSPECTION_CHECK_SEQUENCE = ["", "レ", "×", "▲"];
 const DAILY_INSPECTION_HOLIDAY_CHECK = "休";
@@ -260,15 +262,7 @@ function getDisplayedVehicleRows() {
 }
 
 function getDisplayedDriverRows() {
-  const rows = [...state.referenceOptions.drivers];
-  const currentValue = String(state.shared.current.driverName || "").trim();
-  if (
-    currentValue
-    && !rows.some((value) => sharedSettings.normalizeDriverName(value) === currentValue)
-  ) {
-    rows.unshift(currentValue);
-  }
-  return rows;
+  return sharedSettings.normalizeDrivers(state.referenceOptions.drivers);
 }
 
 function renderChoiceSelect({
@@ -396,6 +390,13 @@ function sortReferenceRows(rows, labelFor = (value) => String(value || "")) {
   return [...rows].sort((left, right) => labelFor(left).localeCompare(labelFor(right), "ja"));
 }
 
+function arraysEqual(left, right) {
+  return Array.isArray(left)
+    && Array.isArray(right)
+    && left.length === right.length
+    && left.every((value, index) => value === right[index]);
+}
+
 let referenceSettingsRuntimePromise = null;
 
 async function getReferenceSettingsRuntime() {
@@ -459,12 +460,18 @@ async function saveSyainmeiboReferenceValues(runtime, referenceKind, values) {
     throw new Error(`Unknown reference kind: ${referenceKind}`);
   }
 
-  const normalizedValues = [...new Set(values.map((value) => String(value ?? "").trim()).filter(Boolean))];
+  const normalizedValues = referenceKind === REFERENCE_SOURCE_KIND.DRIVERS
+    ? sharedSettings.normalizeDrivers(values)
+    : [...new Set(values.map((value) => String(value ?? "").trim()).filter(Boolean))];
   const { db, firestoreModule } = runtime;
+  const targetDoc = referenceKind === REFERENCE_SOURCE_KIND.DRIVERS
+    ? REFERENCE_DRIVER_SETTINGS_DOC
+    : REFERENCE_VEHICLE_SETTINGS_DOC;
   const nowIso = new Date().toISOString();
   await firestoreModule.setDoc(
-    firestoreModule.doc(db, REFERENCE_SYAINMEIBO_DOC.collection, REFERENCE_SYAINMEIBO_DOC.id),
+    firestoreModule.doc(db, targetDoc.collection, targetDoc.id),
     {
+      values: normalizedValues,
       [referenceConfig.primaryFieldName]: normalizedValues,
       [referenceConfig.metaFieldName]: {
         valueCount: normalizedValues.length,
@@ -483,28 +490,20 @@ async function loadReferenceOptionsFromFirebase() {
   const runtime = await getReferenceSettingsRuntime();
   await ensureReferenceSettingsAuth(runtime);
   const { db, firestoreModule } = runtime;
-  const syainmeiboSnapshot = await firestoreModule.getDoc(
-    firestoreModule.doc(db, REFERENCE_SYAINMEIBO_DOC.collection, REFERENCE_SYAINMEIBO_DOC.id)
-  );
-  const syainmeiboOptions = syainmeiboSnapshot.exists()
-    ? extractReferenceOptionsFromSyainmeibo(syainmeiboSnapshot.data())
-    : { vehicles: [], drivers: [] };
-
-  if (syainmeiboOptions.vehicles.length && syainmeiboOptions.drivers.length) {
-    return syainmeiboOptions;
-  }
-
   const legacyOptions = await loadLegacyReferenceOptions(runtime);
-  if (!syainmeiboOptions.vehicles.length && legacyOptions.vehicles.length) {
-    await saveSyainmeiboReferenceValues(runtime, REFERENCE_SOURCE_KIND.VEHICLES, legacyOptions.vehicles);
-  }
-  if (!syainmeiboOptions.drivers.length && legacyOptions.drivers.length) {
-    await saveSyainmeiboReferenceValues(runtime, REFERENCE_SOURCE_KIND.DRIVERS, legacyOptions.drivers);
+  const driverSnapshot = await firestoreModule.getDoc(
+    firestoreModule.doc(db, REFERENCE_DRIVER_SETTINGS_DOC.collection, REFERENCE_DRIVER_SETTINGS_DOC.id)
+  );
+  const rawDrivers = getStringArray(driverSnapshot.exists() ? driverSnapshot.data() : {});
+  const normalizedDrivers = sharedSettings.normalizeDrivers(rawDrivers);
+
+  if (!arraysEqual(rawDrivers, normalizedDrivers) && normalizedDrivers.length) {
+    await saveSyainmeiboReferenceValues(runtime, REFERENCE_SOURCE_KIND.DRIVERS, normalizedDrivers);
   }
 
   return {
-    vehicles: syainmeiboOptions.vehicles.length ? syainmeiboOptions.vehicles : legacyOptions.vehicles,
-    drivers: syainmeiboOptions.drivers.length ? syainmeiboOptions.drivers : legacyOptions.drivers,
+    vehicles: legacyOptions.vehicles,
+    drivers: normalizedDrivers,
   };
 }
 
@@ -515,7 +514,9 @@ async function saveReferenceValues(referenceKind, values) {
   if (!referenceConfig) {
     throw new Error(`Unknown reference kind: ${referenceKind}`);
   }
-  const normalizedValues = [...new Set(values.map((value) => String(value ?? "").trim()).filter(Boolean))];
+  const normalizedValues = referenceKind === REFERENCE_SOURCE_KIND.DRIVERS
+    ? sharedSettings.normalizeDrivers(values)
+    : [...new Set(values.map((value) => String(value ?? "").trim()).filter(Boolean))];
 
   await saveSyainmeiboReferenceValues(runtime, referenceKind, normalizedValues);
 
@@ -528,10 +529,13 @@ async function refreshReferenceOptions() {
 
   try {
     const referenceOptions = await loadReferenceOptionsFromFirebase();
-    sharedSettings.saveVehicles(referenceOptions.vehicles);
-    sharedSettings.saveDrivers(referenceOptions.drivers);
+    const normalizedVehicles = sortReferenceRows(referenceOptions.vehicles);
+    const normalizedDrivers = sharedSettings.normalizeDrivers(referenceOptions.drivers);
+    sharedSettings.saveVehicles(normalizedVehicles);
+    sharedSettings.saveDrivers(normalizedDrivers);
     state.referenceOptions = {
-      ...referenceOptions,
+      vehicles: normalizedVehicles,
+      drivers: normalizedDrivers,
       loading: false,
     };
     renderSettings();
@@ -911,11 +915,11 @@ function addMonths(yearMonth, delta) {
 function getDailyInspectionLookupMonths() {
   const currentMonth = getCurrentYearMonth();
   if (compareYearMonth(currentMonth, DAILY_INSPECTION_MIN_SELECTABLE_MONTH) < 0) {
-    return [];
+    return [currentMonth];
   }
 
   const lookupMonths = [];
-  let cursor = DAILY_INSPECTION_MIN_SELECTABLE_MONTH;
+  let cursor = getDailyInspectionSelectableMonthStart(currentMonth);
 
   while (compareYearMonth(cursor, currentMonth) <= 0) {
     lookupMonths.push(cursor);
@@ -923,6 +927,13 @@ function getDailyInspectionLookupMonths() {
   }
 
   return lookupMonths;
+}
+
+function getDailyInspectionSelectableMonthStart(currentMonth) {
+  const rollingStart = addMonths(currentMonth, -(DAILY_INSPECTION_MAX_SELECTABLE_MONTH_COUNT - 1));
+  return compareYearMonth(rollingStart, DAILY_INSPECTION_MIN_SELECTABLE_MONTH) < 0
+    ? DAILY_INSPECTION_MIN_SELECTABLE_MONTH
+    : rollingStart;
 }
 
 function normalizeDailyInspectionChecksByDay(checksByDay) {
@@ -1027,11 +1038,87 @@ function shouldReplaceDailyInspectionMonthRecord(currentRecord, nextRecord) {
   return nextDocId.localeCompare(currentDocId) > 0;
 }
 
+function normalizeDriverWhitespace(value) {
+  return String(value ?? "").trim().replace(/\s+/g, " ");
+}
+
+function normalizeVehicleKey(value) {
+  if (sharedSettings && typeof sharedSettings.normalizeVehicleNumber === "function") {
+    return sharedSettings.normalizeVehicleNumber(value);
+  }
+  return String(value ?? "").trim().normalize("NFKC").replace(/\s+/g, "");
+}
+
+function stripDriverReading(value) {
+  return normalizeDriverWhitespace(value)
+    .replace(/\s*[（(][^）)]*[）)]\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizeDriverLookupKey(value) {
+  return stripDriverReading(value)
+    .normalize("NFKC")
+    .replace(/\s+/g, "")
+    .trim();
+}
+
+function matchesVehicleRecord(record, vehicle) {
+  const targetKey = normalizeVehicleKey(vehicle);
+  if (!targetKey) {
+    return false;
+  }
+
+  const candidateKeys = new Set(
+    [
+      record?.vehicle,
+      record?.vehicleRaw,
+      record?.vehicleDisplay,
+      ...(Array.isArray(record?.vehicleAliases) ? record.vehicleAliases : []),
+    ]
+      .map((value) => normalizeVehicleKey(value))
+      .filter(Boolean)
+  );
+
+  const normalizedVehicle = String(record?.vehicleNormalized || "").trim();
+  if (normalizedVehicle) {
+    candidateKeys.add(normalizedVehicle);
+  }
+
+  return candidateKeys.has(targetKey);
+}
+
+function matchesDriverRecord(record, driver) {
+  const targetKey = normalizeDriverLookupKey(driver);
+  if (!targetKey) {
+    return false;
+  }
+
+  const candidateKeys = new Set(
+    [
+      record?.driver,
+      record?.driverRaw,
+      record?.driverDisplay,
+      ...(Array.isArray(record?.driverAliases) ? record.driverAliases : []),
+    ]
+      .map((value) => normalizeDriverLookupKey(value))
+      .filter(Boolean)
+  );
+
+  const normalizedDriver = String(record?.driverNormalized || "").trim();
+  if (normalizedDriver) {
+    candidateKeys.add(normalizedDriver);
+  }
+
+  return candidateKeys.has(targetKey);
+}
+
 function readDailyInspectionLocalStoreRecords(vehicle, driver) {
   try {
     const store = JSON.parse(localStorage.getItem(DAILY_INSPECTION_STORAGE_NAMESPACE) || "{\"records\":{}}");
     return Object.values(store.records || {})
-      .filter((record) => record && record.vehicle === vehicle && record.driver === driver)
+      .filter((record) => matchesVehicleRecord(record, vehicle))
+      .filter((record) => matchesDriverRecord(record, driver))
       .map((record) => normalizeDailyInspectionRecord(record));
   } catch {
     return [];
@@ -1068,20 +1155,32 @@ async function listDailyInspectionRecords(vehicle, driver) {
   const db = firestoreModule.getFirestore(app);
   const collectionName = String(runtime.appSettings.collectionName || "monthlyInspectionEntries");
   const ref = firestoreModule.collection(db, collectionName);
-  const q = firestoreModule.query(
-    ref,
-    firestoreModule.where("vehicle", "==", vehicle),
-    firestoreModule.where("driver", "==", driver)
-  );
-  const snapshot = await firestoreModule.getDocs(q);
+  const queries = [
+    firestoreModule.query(ref, firestoreModule.where("vehicleNormalized", "==", normalizeVehicleKey(vehicle))),
+    firestoreModule.query(ref, firestoreModule.where("vehicle", "==", vehicle)),
+  ];
+  const snapshots = await Promise.all(queries.map((currentQuery) => firestoreModule.getDocs(currentQuery)));
+  const docs = [];
+  const seenDocIds = new Set();
 
-  return snapshot.docs.map((snapshotDoc) => normalizeDailyInspectionRecord({
-    ...snapshotDoc.data(),
-    _meta: {
-      docId: snapshotDoc.id,
-      updatedAtMs: toEpochMillis(snapshotDoc.data().updatedAt),
-    },
-  }));
+  snapshots.forEach((snapshot) => {
+    snapshot.docs.forEach((snapshotDoc) => {
+      if (seenDocIds.has(snapshotDoc.id)) return;
+      seenDocIds.add(snapshotDoc.id);
+      docs.push(snapshotDoc);
+    });
+  });
+
+  return docs
+    .filter((snapshotDoc) => matchesVehicleRecord(snapshotDoc.data(), vehicle))
+    .filter((snapshotDoc) => matchesDriverRecord(snapshotDoc.data(), driver))
+    .map((snapshotDoc) => normalizeDailyInspectionRecord({
+      ...snapshotDoc.data(),
+      _meta: {
+        docId: snapshotDoc.id,
+        updatedAtMs: toEpochMillis(snapshotDoc.data().updatedAt),
+      },
+    }));
 }
 
 function getDailyInspectionPendingDays(month, record) {
