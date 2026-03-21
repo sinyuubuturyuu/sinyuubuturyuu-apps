@@ -185,7 +185,8 @@
 
     const updatedAt = meta.serverUpdatedAt || meta.clientUpdatedAt || "";
     const updatedLabel = updatedAt ? formatDateTime(updatedAt) : "日時不明";
-    node.textContent = "バックアップ: " + updatedLabel + " / " + Number(meta.valueCount || 0) + "件";
+    const sourceLabel = meta.sourceLabel ? " / " + meta.sourceLabel : "";
+    node.textContent = "バックアップ: " + updatedLabel + " / " + Number(meta.valueCount || 0) + "件" + sourceLabel;
   }
 
   function renderButtons() {
@@ -680,7 +681,10 @@
     try {
       const backup = await readBackupRecord(definition);
       if (!backup || !backup.snapshot || !backup.snapshot.exists || !backup.values.length) {
-        setGlobalStatus(definition.label + "のバックアップはありません。", true);
+        const inspectedLabel = backup && Array.isArray(backup.inspected) && backup.inspected.length
+          ? " [" + backup.inspected.join(", ") + "]"
+          : "";
+        setGlobalStatus(definition.label + "のバックアップはありません。" + inspectedLabel, true);
         return;
       }
 
