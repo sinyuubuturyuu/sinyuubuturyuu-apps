@@ -13,6 +13,26 @@
     label: "運転者名"
   });
   const DEFAULT_COLLECTION = "monthly_tire_autosave";
+  const LEGACY_DIRECTORY_DOC_ID = "syainmeibo";
+  const BACKUP_VALUE_FIELDS = Object.freeze({
+    vehicles: Object.freeze([
+      "values",
+      "vehicles",
+      "vehicleNumbers",
+      "\u8eca\u4e21\u756a\u53f7",
+      "\u8eca\u756a"
+    ]),
+    drivers: Object.freeze([
+      "values",
+      "drivers",
+      "driverNames",
+      "\u904b\u8ee2\u8005",
+      "\u904b\u8ee2\u8005\u540d",
+      "\u4e57\u52d9\u54e1",
+      "\u4e57\u52d9\u54e1\u540d",
+      "\u4e57\u52d9\u54e1\u540d\u7c3f"
+    ])
+  });
 
   const elements = {
     vehicleInput: document.getElementById("vehicleInput"),
@@ -384,6 +404,16 @@
       .doc(getDocId(definition, syncOptions));
   }
 
+  function getLegacyDirectoryDocRef() {
+    if (!state.directoryDb) {
+      return null;
+    }
+
+    return state.directoryDb
+      .collection(getDirectoryCollectionName())
+      .doc(LEGACY_DIRECTORY_DOC_ID);
+  }
+
   async function resolveBackupDocRef(definition) {
     if (state.directoryEnabled) {
       await ensureDirectoryReady();
@@ -426,24 +456,86 @@
       return;
     }
 
-    const snapshots = await Promise.all([
-      resolveBackupDocRef(VEHICLE_BACKUP).then(function (ref) {
-        return ref.get();
-      }),
-      resolveBackupDocRef(DRIVER_BACKUP).then(function (ref) {
-        return ref.get();
-      })
+    const backups = await Promise.all([
+      readBackupRecord(VEHICLE_BACKUP),
+      readBackupRecord(DRIVER_BACKUP)
     ]);
 
-    state.backupMeta.vehicles = snapshots[0].exists ? buildBackupMeta(snapshots[0]) : null;
-    state.backupMeta.drivers = snapshots[1].exists ? buildBackupMeta(snapshots[1]) : null;
+    state.backupMeta.vehicles = backups[0] && backups[0].values.length ? backups[0].meta : null;
+    state.backupMeta.drivers = backups[1] && backups[1].values.length ? backups[1].meta : null;
     render();
   }
 
-  function buildBackupMeta(snapshot) {
-    const data = snapshot.data() || {};
+  function normalizeBackupValues(definition, data) {
+    const fieldNames = BACKUP_VALUE_FIELDS[definition.kind] || ["values"];
+
+    for (let index = 0; index < fieldNames.length; index += 1) {
+      const fieldName = fieldNames[index];
+      const values = data && Array.isArray(data[fieldName]) ? data[fieldName] : null;
+      if (!values) {
+        continue;
+      }
+
+      return values
+        .map(function (value) {
+          return sharedSettings.normalizeText ? sharedSettings.normalizeText(value) : String(value ?? "").trim();
+        })
+        .filter(Boolean);
+    }
+
+    return [];
+  }
+
+  async function readBackupRecord(definition) {
+    const refs = [];
+    const primaryRef = await resolveBackupDocRef(definition);
+    refs.push(primaryRef);
+
+    const legacyRef = getLegacyDirectoryDocRef();
+    if (legacyRef) {
+      refs.push(legacyRef);
+    }
+
+    let fallbackSnapshot = null;
+    for (let index = 0; index < refs.length; index += 1) {
+      const snapshot = await refs[index].get();
+      if (!backup || !backup.snapshot || !backup.snapshot.exists || !backup.values.length) {
+        continue;
+      }
+
+      if (!fallbackSnapshot) {
+        fallbackSnapshot = snapshot;
+      }
+
+      const values = normalizeBackupValues(definition, snapshot.data() || {});
+      if (!values.length) {
+        continue;
+      }
+
+      return {
+        snapshot: snapshot,
+        values: values,
+        meta: buildBackupMeta(snapshot, definition, values)
+      };
+    }
+
+    if (!fallbackSnapshot) {
+      return null;
+    }
+
+    const fallbackValues = normalizeBackupValues(definition, fallbackSnapshot.data() || {});
     return {
-      valueCount: Array.isArray(data.values) ? data.values.length : Number(data.valueCount || 0),
+      snapshot: fallbackSnapshot,
+      values: fallbackValues,
+      meta: buildBackupMeta(fallbackSnapshot, definition, fallbackValues)
+    };
+  }
+
+  function buildBackupMeta(snapshot, definition, normalizedValues) {
+    const data = snapshot.data() || {};
+    const values = Array.isArray(normalizedValues) ? normalizedValues : normalizeBackupValues(definition, data);
+    return {
+      valueCount: values.length || Number(data.valueCount || 0),
       clientUpdatedAt: data.clientUpdatedAt || "",
       serverUpdatedAt: formatFirestoreDate(data.updatedAt)
     };
@@ -514,20 +606,16 @@
     render();
 
     try {
-      const backupRef = await resolveBackupDocRef(definition);
-      const snapshot = await backupRef.get();
-      if (!snapshot.exists) {
+      const backup = await readBackupRecord(definition);
+      if (!backup || !backup.snapshot || !backup.snapshot.exists || !backup.values.length) {
         setGlobalStatus(definition.label + "のバックアップはありません。", true);
         return;
       }
 
-      const data = snapshot.data() || {};
-      const values = Array.isArray(data.values) ? data.values : [];
-
       if (definition.kind === "vehicles") {
-        sharedSettings.saveVehicles(values);
+        sharedSettings.saveVehicles(backup.values);
       } else {
-        sharedSettings.saveDrivers(values);
+        sharedSettings.saveDrivers(backup.values);
       }
 
       await refreshBackups();
