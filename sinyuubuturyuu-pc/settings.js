@@ -539,10 +539,14 @@
       return null;
     }
 
+    const inspected = [];
     let fallbackSnapshot = null;
     for (let index = 0; index < refs.length; index += 1) {
-      const snapshot = await refs[index].ref.get();
+      const ref = refs[index].ref;
+      const snapshot = await ref.get();
+      const refLabel = describeRefSource(ref);
       if (!snapshot || !snapshot.exists) {
+        inspected.push(refLabel + "=missing");
         continue;
       }
 
@@ -551,6 +555,7 @@
       }
 
       const values = normalizeBackupValues(definition, snapshot.data() || {});
+      inspected.push(refLabel + "=" + values.length);
       if (!values.length) {
         continue;
       }
@@ -558,7 +563,8 @@
       return {
         snapshot: snapshot,
         values: values,
-        meta: buildBackupMeta(snapshot, definition, values)
+        meta: buildBackupMeta(snapshot, definition, values),
+        inspected: inspected
       };
     }
 
@@ -570,7 +576,8 @@
     return {
       snapshot: fallbackSnapshot,
       values: fallbackValues,
-      meta: buildBackupMeta(fallbackSnapshot, definition, fallbackValues)
+      meta: buildBackupMeta(fallbackSnapshot, definition, fallbackValues),
+      inspected: inspected
     };
   }
 
@@ -580,8 +587,30 @@
     return {
       valueCount: values.length || Number(data.valueCount || 0),
       clientUpdatedAt: data.clientUpdatedAt || "",
-      serverUpdatedAt: formatFirestoreDate(data.updatedAt)
+      serverUpdatedAt: formatFirestoreDate(data.updatedAt),
+      sourceLabel: describeSnapshotSource(snapshot, definition)
     };
+  }
+
+  function describeSnapshotSource(snapshot, definition) {
+    if (!snapshot || !snapshot.ref) {
+      return "";
+    }
+
+    const ref = snapshot.ref;
+    const appName = ref.firestore && ref.firestore.app ? ref.firestore.app.name : "";
+    const path = ref.path || definition.docId || "";
+    return (appName || "default") + ":" + path;
+  }
+
+  function describeRefSource(ref) {
+    if (!ref) {
+      return "unknown";
+    }
+
+    const appName = ref.firestore && ref.firestore.app ? ref.firestore.app.name : "";
+    const path = ref.path || ref.id || "";
+    return (appName || "default") + ":" + path;
   }
 
   async function saveBackup(definition) {

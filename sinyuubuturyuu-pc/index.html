@@ -18,7 +18,7 @@
   <link rel="apple-touch-icon" href="./icons/icon-sinyuubuturyuu-pc.png">
   <link rel="manifest" href="./manifest.webmanifest?v=20260321c">
   <meta name="theme-color" content="#ffffff">
-  <link rel="stylesheet" href="./shell.css?v=20260321b">
+  <link rel="stylesheet" href="./shell.css?v=20260321c">
 </head>
 <body class="shell-body">
   <main class="shell-page">
@@ -41,12 +41,19 @@
     </section>
   </main>
 
-  <script src="./launcher-window.js?v=20260321b"></script>
+  <script src="./launcher-window.js?v=20260321c"></script>
   <script>
     (function () {
+      const version = "20260321c";
       const tireInspectionButton = document.getElementById("tireInspectionButton");
       const dailyInspectionButton = document.getElementById("dailyInspectionButton");
       const driverPointsButton = document.getElementById("driverPointsButton");
+      const settingsButton = document.querySelector(".action-button.secondary");
+
+      setVersionedHref(tireInspectionButton, "./getujityretenkenhyou-pc/index.html");
+      setVersionedHref(dailyInspectionButton, "./getujinitijyoutenkenhyou-pc/index.html");
+      setVersionedHref(driverPointsButton, "./driver-poits-kanri/index.html");
+      setVersionedHref(settingsButton, "./settings.html");
 
       registerInstallServiceWorker();
 
@@ -62,10 +69,17 @@
         }
 
         window.addEventListener("load", function () {
-          navigator.serviceWorker.register("./sw.js?v=20260321b").catch(function (error) {
+          navigator.serviceWorker.register("./sw.js?v=20260321c").catch(function (error) {
             console.warn("Failed to register service worker:", error);
           });
         });
+      }
+
+      function setVersionedHref(element, path) {
+        if (!element) {
+          return;
+        }
+        element.href = path + "?v=" + version;
       }
     })();
   </script>
