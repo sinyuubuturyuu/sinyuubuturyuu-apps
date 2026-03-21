@@ -58,9 +58,9 @@ const firebaseConfig = {
 
 const referenceFirebaseConfig = {
   apiKey: "AIzaSyAlpiGkwyoEW8U8X7HpK4XiqfwW8e_YOdQ",
-  authDomain: "getujityretenkenhyou.firebaseapp.com",
-  projectId: "getujityretenkenhyou",
-  storageBucket: "getujityretenkenhyou.firebasestorage.app",
+  authDomain: "getjityretenkenhyou.firebaseapp.com",
+  projectId: "getjityretenkenhyou",
+  storageBucket: "getjityretenkenhyou.firebasestorage.app",
   messagingSenderId: "818371379903",
   appId: "1:818371379903:web:421a1b390e41a48d2cfc0a",
   measurementId: "G-CPV1MW7ETR"

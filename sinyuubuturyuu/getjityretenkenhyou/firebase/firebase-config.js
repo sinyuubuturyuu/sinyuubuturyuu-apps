@@ -6,11 +6,11 @@
 
   window.APP_FIREBASE_CONFIG = {
     apiKey: "AIzaSyAlpiGkwyoEW8U8X7HpK4XiqfwW8e_YOdQ",
-    authDomain: "getujityretenkenhyou.firebaseapp.com",
-    projectId: "getujityretenkenhyou",
+    authDomain: "getjityretenkenhyou.firebaseapp.com",
+    projectId: "getjityretenkenhyou",
     appId: "1:818371379903:web:421a1b390e41a48d2cfc0a",
     messagingSenderId: "818371379903",
-    storageBucket: "getujityretenkenhyou.firebasestorage.app"
+    storageBucket: "getjityretenkenhyou.firebasestorage.app"
   };
   window.APP_FIREBASE_SYNC_OPTIONS = {
     enabled: true,
