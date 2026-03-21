@@ -123,6 +123,16 @@
   function setGlobalStatus(message, isError) {
     elements.globalStatus.textContent = message || "";
     elements.globalStatus.style.color = isError ? "#b00020" : "";
+    elements.globalStatus.dataset.state = message ? (isError ? "error" : "info") : "";
+
+    if (message) {
+      window.requestAnimationFrame(function () {
+        elements.globalStatus.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest"
+        });
+      });
+    }
   }
 
   function render() {
@@ -695,7 +705,7 @@
       }
 
       await refreshBackups();
-      setGlobalStatus(definition.label + "をバックアップから復元しました。");
+      setGlobalStatus(definition.label + "をバックアップから復元しました。ローカル登録数: " + backup.values.length + "件");
     } catch (error) {
       state.directoryError = formatErrorReason(error);
       setGlobalStatus(definition.label + "の復元に失敗しました。", true);

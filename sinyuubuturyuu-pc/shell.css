@@ -274,6 +274,20 @@ body {
   min-height: 1.6em;
 }
 
+.global-status {
+  padding: 10px 12px;
+  border-radius: 14px;
+  font-weight: 700;
+}
+
+.global-status[data-state="info"] {
+  background: rgba(12, 93, 125, 0.12);
+}
+
+.global-status[data-state="error"] {
+  background: rgba(176, 0, 32, 0.12);
+}
+
 .value-list {
   display: grid;
   gap: 10px;
