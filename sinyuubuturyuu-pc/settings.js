@@ -321,7 +321,7 @@
       }
     }
 
-    state.cloudReady = state.directoryEnabled ? Boolean(state.directoryDb) : Boolean(state.db);
+    state.cloudReady = Boolean(state.directoryDb || state.db);
     if (!state.cloudReady) {
       render();
       setGlobalStatus("Firebase に接続できないため、バックアップ機能は使えません。", true);
@@ -329,6 +329,10 @@
     }
 
     await refreshBackups();
+
+    if (state.directoryEnabled && !state.directoryDb && state.db) {
+      setGlobalStatus("社員名簿 Firebase に接続できないため、既存バックアップを使います。", false);
+    }
   }
 
   async function ensurePrimaryDb() {
@@ -452,10 +456,14 @@
 
   async function resolveBackupDocRef(definition) {
     if (state.directoryEnabled) {
-      await ensureDirectoryReady();
-      const directoryRef = getDirectoryDocRef(definition);
-      if (directoryRef) {
-        return directoryRef;
+      try {
+        await ensureDirectoryReady();
+        const directoryRef = getDirectoryDocRef(definition);
+        if (directoryRef) {
+          return directoryRef;
+        }
+      } catch (error) {
+        state.directoryError = formatErrorReason(error);
       }
     }
 
