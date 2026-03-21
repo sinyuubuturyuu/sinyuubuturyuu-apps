@@ -124,15 +124,6 @@
     elements.globalStatus.textContent = message || "";
     elements.globalStatus.style.color = isError ? "#b00020" : "";
     elements.globalStatus.dataset.state = message ? (isError ? "error" : "info") : "";
-
-    if (message) {
-      window.requestAnimationFrame(function () {
-        elements.globalStatus.scrollIntoView({
-          behavior: "smooth",
-          block: "nearest"
-        });
-      });
-    }
   }
 
   function render() {
@@ -195,8 +186,7 @@
 
     const updatedAt = meta.serverUpdatedAt || meta.clientUpdatedAt || "";
     const updatedLabel = updatedAt ? formatDateTime(updatedAt) : "日時不明";
-    const sourceLabel = meta.sourceLabel ? " / " + meta.sourceLabel : "";
-    node.textContent = "バックアップ: " + updatedLabel + " / " + Number(meta.valueCount || 0) + "件" + sourceLabel;
+    node.textContent = "バックアップ: " + updatedLabel + " / " + Number(meta.valueCount || 0) + "件";
   }
 
   function renderButtons() {
@@ -596,39 +586,32 @@
       return null;
     }
 
-    const inspected = [];
     let fallbackSnapshot = null;
     for (let index = 0; index < refs.length; index += 1) {
       const ref = refs[index].ref;
-      const refLabel = describeRefSource(ref);
-      let snapshot = null;
       try {
-        snapshot = await ref.get();
+        const snapshot = await ref.get();
+        if (!snapshot || !snapshot.exists) {
+          continue;
+        }
+
+        if (!fallbackSnapshot) {
+          fallbackSnapshot = snapshot;
+        }
+
+        const values = normalizeBackupValues(definition, snapshot.data() || {});
+        if (!values.length) {
+          continue;
+        }
+
+        return {
+          snapshot: snapshot,
+          values: values,
+          meta: buildBackupMeta(snapshot, definition, values)
+        };
       } catch (error) {
-        inspected.push(refLabel + "=error:" + formatErrorReason(error));
         continue;
       }
-      if (!snapshot || !snapshot.exists) {
-        inspected.push(refLabel + "=missing");
-        continue;
-      }
-
-      if (!fallbackSnapshot) {
-        fallbackSnapshot = snapshot;
-      }
-
-      const values = normalizeBackupValues(definition, snapshot.data() || {});
-      inspected.push(refLabel + "=" + values.length);
-      if (!values.length) {
-        continue;
-      }
-
-      return {
-        snapshot: snapshot,
-        values: values,
-        meta: buildBackupMeta(snapshot, definition, values),
-        inspected: inspected
-      };
     }
 
     if (!fallbackSnapshot) {
@@ -639,8 +622,7 @@
     return {
       snapshot: fallbackSnapshot,
       values: fallbackValues,
-      meta: buildBackupMeta(fallbackSnapshot, definition, fallbackValues),
-      inspected: inspected
+      meta: buildBackupMeta(fallbackSnapshot, definition, fallbackValues)
     };
   }
 
@@ -650,30 +632,8 @@
     return {
       valueCount: values.length || Number(data.valueCount || 0),
       clientUpdatedAt: data.clientUpdatedAt || "",
-      serverUpdatedAt: formatFirestoreDate(data.updatedAt),
-      sourceLabel: describeSnapshotSource(snapshot, definition)
+      serverUpdatedAt: formatFirestoreDate(data.updatedAt)
     };
-  }
-
-  function describeSnapshotSource(snapshot, definition) {
-    if (!snapshot || !snapshot.ref) {
-      return "";
-    }
-
-    const ref = snapshot.ref;
-    const appName = ref.firestore && ref.firestore.app ? ref.firestore.app.name : "";
-    const path = ref.path || definition.docId || "";
-    return (appName || "default") + ":" + path;
-  }
-
-  function describeRefSource(ref) {
-    if (!ref) {
-      return "unknown";
-    }
-
-    const appName = ref.firestore && ref.firestore.app ? ref.firestore.app.name : "";
-    const path = ref.path || ref.id || "";
-    return (appName || "default") + ":" + path;
   }
 
   async function saveBackup(definition) {
@@ -743,10 +703,7 @@
     try {
       const backup = await readBackupRecord(definition);
       if (!backup || !backup.snapshot || !backup.snapshot.exists || !backup.values.length) {
-        const inspectedLabel = backup && Array.isArray(backup.inspected) && backup.inspected.length
-          ? " [" + backup.inspected.join(", ") + "]"
-          : "";
-        setGlobalStatus(definition.label + "のバックアップはありません。" + inspectedLabel, true);
+        setGlobalStatus(definition.label + "のバックアップはありません。", true);
         return;
       }
 
@@ -757,7 +714,7 @@
       }
 
       await refreshBackups();
-      setGlobalStatus(definition.label + "をバックアップから復元しました。ローカル登録数: " + backup.values.length + "件");
+      setGlobalStatus(definition.label + "をバックアップから復元しました。");
     } catch (error) {
       state.directoryError = formatErrorReason(error);
       setGlobalStatus(definition.label + "の復元に失敗しました。", true);

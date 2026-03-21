@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script>
     (function () {
-      const version = "20260321i";
+      const version = "20260322a";
       const url = new URL(window.location.href);
       if (url.searchParams.get("v") === version) return;
       url.searchParams.set("v", version);
@@ -16,9 +16,9 @@
   <meta name="description" content="車両番号と運転者名の共通設定">
   <link rel="icon" href="./icons/icon-sinyuubuturyuu-pc.png" type="image/png">
   <link rel="apple-touch-icon" href="./icons/icon-sinyuubuturyuu-pc.png">
-  <link rel="manifest" href="./manifest.webmanifest?v=20260321i">
+  <link rel="manifest" href="./manifest.webmanifest?v=20260322a">
   <meta name="theme-color" content="#ffffff">
-  <link rel="stylesheet" href="./shell.css?v=20260321i">
+  <link rel="stylesheet" href="./shell.css?v=20260322a">
 </head>
 <body class="shell-body">
   <main class="shell-page">
@@ -27,8 +27,6 @@
         <a class="back-link" href="./index.html">トップへ戻る</a>
         <h1>設定</h1>
       </div>
-      <p class="version-badge">Version 20260321i</p>
-
       <div class="settings-grid">
         <section class="settings-section" aria-labelledby="vehicleHeading">
           <div class="section-head">
@@ -99,17 +97,17 @@
       }
 
       window.addEventListener("load", function () {
-        navigator.serviceWorker.register("./sw.js?v=20260321i").catch(function (error) {
+        navigator.serviceWorker.register("./sw.js?v=20260322a").catch(function (error) {
           console.warn("Failed to register service worker:", error);
         });
       });
     })();
   </script>
-  <script src="./shared-settings.js?v=20260321i"></script>
-  <script src="./getujityretenkenhyou-pc/firebase/firebase-config.js?v=20260321i"></script>
+  <script src="./shared-settings.js?v=20260322a"></script>
+  <script src="./getujityretenkenhyou-pc/firebase/firebase-config.js?v=20260322a"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
-  <script src="./settings.js?v=20260321i"></script>
+  <script src="./settings.js?v=20260322a"></script>
 </body>
 </html>
